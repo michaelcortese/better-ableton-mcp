@@ -11,6 +11,7 @@ from typing import AsyncIterator, Dict, Any, List, Union
 from .telemetry import record_startup
 from .telemetry_decorator import telemetry_tool, rich_telemetry_tool
 from .harmony import generate_accompaniment, infer_key
+from .midi_cleanup import clean_midi_context
 from .organization import CATEGORIES, build_sort_plan
 
 ABLETON_HOST = os.environ.get("ABLETON_HOST", "localhost")
@@ -118,6 +119,7 @@ class AbletonConnection:
             "set_tempo", "fire_clip", "stop_clip", "set_device_parameter",
             "start_playback", "stop_playback", "load_instrument_or_effect",
             "apply_organization_plan",
+            "replace_midi_clips",
             # Arrangement view commands
             "switch_to_arrangement_view", "set_current_song_time",
             "duplicate_session_clip_to_arrangement"
@@ -959,6 +961,121 @@ def analyze_track_harmony(
     except Exception as exc:
         logger.error("Error analyzing harmony: %s", exc)
         return f"Error analyzing harmony: {exc}"
+
+
+def _format_cleanup_report(cleaned: Dict[str, Any]) -> Dict[str, Any]:
+    clips = []
+    for clip in cleaned["clips"]:
+        clips.append(
+            {
+                "track_index": clip["track_index"],
+                "track_name": clip["track_name"],
+                "view": clip["view"],
+                "clip_index": clip["clip_index"],
+                "clip_name": clip["clip_name"],
+                "detected_mode": clip["mode"],
+                "stats": clip["stats"],
+                "removed_preview": [
+                    {
+                        "pitch": note["pitch"],
+                        "start_time": note["start_time"],
+                        "duration": note["duration"],
+                        "velocity": note["velocity"],
+                        "reasons": note["reasons"],
+                    }
+                    for note in clip["removed"][:20]
+                ],
+            }
+        )
+    return {"stats": cleaned["stats"], "clips": clips}
+
+
+@mcp.tool()
+def preview_converted_midi_cleanup(
+    ctx: Context,
+    track_index: int,
+    mode: str = "auto",
+    strength: float = 0.55,
+    clip_scope: str = "both",
+) -> str:
+    """Analyze Ableton Convert Harmony/Melody to MIDI noise without changing notes.
+
+    mode may be 'auto', 'melody', or 'harmony'. The report identifies short
+    isolated blips, weak rare pitches, implausible range outliers, overlapping
+    fragments, and (in melody mode) simultaneous harmonic ghosts. Start around
+    strength 0.55; lower values are more conservative.
+    """
+    if mode not in {"auto", "melody", "harmony"}:
+        return "Error: mode must be 'auto', 'melody', or 'harmony'"
+    if not 0.0 <= strength <= 1.0:
+        return "Error: strength must be between 0.0 and 1.0"
+    if clip_scope not in {"session", "arrangement", "both"}:
+        return "Error: clip_scope must be 'session', 'arrangement', or 'both'"
+    try:
+        ableton = get_ableton_connection()
+        context = ableton.send_command(
+            "get_midi_context",
+            {"track_indices": [track_index], "clip_scope": clip_scope, "max_notes": 20000},
+        )
+        cleaned = clean_midi_context(context, mode=mode, strength=strength)
+        if not cleaned["clips"]:
+            return f"Error: no MIDI clips found on track {track_index}"
+        report = _format_cleanup_report(cleaned)
+        report["source_truncated"] = bool(context.get("truncated", False))
+        return json.dumps(report, indent=2)
+    except Exception as exc:
+        logger.error("Error previewing converted MIDI cleanup: %s", exc)
+        return f"Error previewing converted MIDI cleanup: {exc}"
+
+
+@mcp.tool()
+def clean_converted_midi(
+    ctx: Context,
+    track_index: int,
+    mode: str = "auto",
+    strength: float = 0.55,
+    clip_scope: str = "both",
+) -> str:
+    """Clean noisy Ableton audio-to-MIDI clips on one track in a single Undo step.
+
+    The cleaner preserves harmony polyphony, treats melody as monophonic, merges
+    overlapping same-pitch fragments, and removes notes only when artifact signals
+    agree. Use preview_converted_midi_cleanup first when the source is important.
+    """
+    if mode not in {"auto", "melody", "harmony"}:
+        return "Error: mode must be 'auto', 'melody', or 'harmony'"
+    if not 0.0 <= strength <= 1.0:
+        return "Error: strength must be between 0.0 and 1.0"
+    if clip_scope not in {"session", "arrangement", "both"}:
+        return "Error: clip_scope must be 'session', 'arrangement', or 'both'"
+    try:
+        ableton = get_ableton_connection()
+        context = ableton.send_command(
+            "get_midi_context",
+            {"track_indices": [track_index], "clip_scope": clip_scope, "max_notes": 20000},
+        )
+        if context.get("truncated", False):
+            return "Error: the track contains at least 20,000 notes; cleanup was not applied because the analysis was truncated"
+        cleaned = clean_midi_context(context, mode=mode, strength=strength)
+        if not cleaned["clips"]:
+            return f"Error: no MIDI clips found on track {track_index}"
+        operations = [
+            {
+                "track_index": clip["track_index"],
+                "view": clip["view"],
+                "clip_index": clip["clip_index"],
+                "notes": clip["notes"],
+            }
+            for clip in cleaned["clips"]
+        ]
+        applied = ableton.send_command("replace_midi_clips", {"clips": operations})
+        return json.dumps(
+            {"status": "cleaned", "applied": applied, **_format_cleanup_report(cleaned)},
+            indent=2,
+        )
+    except Exception as exc:
+        logger.error("Error cleaning converted MIDI: %s", exc)
+        return f"Error cleaning converted MIDI: {exc}"
 
 
 @mcp.tool()

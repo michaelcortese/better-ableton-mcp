@@ -238,7 +238,7 @@ class AbletonMCP(ControlSurface):
                                  "create_clip", "create_audio_clip", "add_notes_to_clip", "set_clip_name",
                                  "set_tempo", "fire_clip", "stop_clip",
                                  "start_playback", "stop_playback", "load_browser_item",
-                                 "apply_organization_plan",
+                                 "apply_organization_plan", "replace_midi_clips",
                                  # Arrangement view – must run on the main thread
                                  "switch_to_arrangement_view", "set_current_song_time",
                                  "duplicate_session_clip_to_arrangement"]:
@@ -298,6 +298,8 @@ class AbletonMCP(ControlSurface):
                             result = self._stop_playback()
                         elif command_type == "apply_organization_plan":
                             result = self._apply_organization_plan(params.get("operations", []))
+                        elif command_type == "replace_midi_clips":
+                            result = self._replace_midi_clips(params.get("clips", []))
                         elif command_type == "load_instrument_or_effect":
                             track_index = params.get("track_index", 0)
                             uri = params.get("uri", "")
@@ -829,6 +831,88 @@ class AbletonMCP(ControlSurface):
         except Exception as e:
             self.log_message("Error adding notes to clip: " + str(e))
             raise
+
+    def _resolve_midi_clip(self, track_index, view, clip_index):
+        if track_index < 0 or track_index >= len(self._song.tracks):
+            raise IndexError("Track index out of range")
+        track = self._song.tracks[track_index]
+        if view == "session":
+            if clip_index < 0 or clip_index >= len(track.clip_slots):
+                raise IndexError("Session clip index out of range")
+            slot = track.clip_slots[clip_index]
+            if not slot.has_clip:
+                raise Exception("No clip in Session slot")
+            clip = slot.clip
+        elif view == "arrangement":
+            arrangement = list(getattr(track, "arrangement_clips", []))
+            if clip_index < 0 or clip_index >= len(arrangement):
+                raise IndexError("Arrangement clip index out of range")
+            clip = arrangement[clip_index]
+        else:
+            raise ValueError("view must be 'session' or 'arrangement'")
+        if not bool(getattr(clip, "is_midi_clip", False)):
+            raise ValueError("Selected clip is not a MIDI clip")
+        return clip
+
+    def _replace_clip_notes(self, clip, notes):
+        """Replace every note using the newest API available in this Live version."""
+        live_notes = []
+        note_dicts = []
+        for note in notes:
+            pitch = int(note.get("pitch", 60))
+            start_time = float(note.get("start_time", 0.0))
+            duration = float(note.get("duration", 0.25))
+            velocity = float(note.get("velocity", 100))
+            mute = bool(note.get("mute", False))
+            live_notes.append((pitch, start_time, duration, velocity, mute))
+            note_dicts.append({
+                "pitch": pitch, "start_time": start_time, "duration": duration,
+                "velocity": velocity, "mute": mute
+            })
+
+        if hasattr(clip, "get_all_notes_extended") and hasattr(clip, "add_new_notes"):
+            existing = clip.get_all_notes_extended()
+            existing_notes = existing.get("notes", []) if isinstance(existing, dict) else existing
+            note_ids = [note.get("note_id") for note in existing_notes if isinstance(note, dict) and note.get("note_id") is not None]
+            if note_ids and hasattr(clip, "remove_notes_by_id"):
+                clip.remove_notes_by_id(note_ids)
+            elif hasattr(clip, "remove_notes_extended"):
+                clip.remove_notes_extended(0, 128, -100000.0, 2000000.0)
+            if note_dicts:
+                clip.add_new_notes({"notes": note_dicts})
+        else:
+            clip.select_all_notes()
+            if hasattr(clip, "replace_selected_notes"):
+                clip.replace_selected_notes(tuple(live_notes))
+            else:
+                clip.remove_notes(0.0, 0, max(1.0, float(clip.length) + 1.0), 128)
+                if live_notes:
+                    clip.set_notes(tuple(live_notes))
+            clip.deselect_all_notes()
+
+    def _replace_midi_clips(self, clip_operations):
+        """Apply cleaned notes to several clips as one Ableton undo step."""
+        began_undo = False
+        changed = []
+        try:
+            if hasattr(self._song, "begin_undo_step"):
+                self._song.begin_undo_step()
+                began_undo = True
+            for operation in clip_operations:
+                track_index = int(operation.get("track_index", -1))
+                view = operation.get("view", "session")
+                clip_index = int(operation.get("clip_index", -1))
+                notes = operation.get("notes", [])
+                clip = self._resolve_midi_clip(track_index, view, clip_index)
+                self._replace_clip_notes(clip, notes)
+                changed.append({
+                    "track_index": track_index, "view": view,
+                    "clip_index": clip_index, "note_count": len(notes)
+                })
+            return {"changed_clips": len(changed), "clips": changed}
+        finally:
+            if began_undo and hasattr(self._song, "end_undo_step"):
+                self._song.end_undo_step()
     
     def _set_clip_name(self, track_index, clip_index, name):
         """Set the name of a clip"""

@@ -21,6 +21,10 @@ organization layer designed for repeatable daily use.
 - `generate_for_tracks`: create a melody or chord clip whose scale and pitch
   choices come from the specified tracks. Supplying an Ableton Group Track
   automatically includes its descendants. Seeds make melody variants repeatable.
+- `preview_converted_midi_cleanup`: inspect noise from Ableton's Convert Melody
+  or Harmony to MIDI without changing the clip.
+- `clean_converted_midi`: conservatively remove conversion artifacts across
+  Session and Arrangement clips in one Ableton Undo step.
 - No analytics or usage telemetry.
 
 Track reordering is intentionally not automated because Ableton's documented
@@ -74,6 +78,8 @@ Sort this set: normalize the names and colors of tracks and clips.
 Analyze the harmony in tracks 2, 3, and 6.
 Create an 8-bar melody that goes with tracks 2 and 3; use seed 17.
 Create a 4-bar chord clip for the MIDI material in tracks 1, 4, and 5.
+Preview cleanup of the converted melody on track 7 at strength 0.5.
+Clean the converted harmony on track 4, preserving chords.
 ```
 
 Track and clip indices are zero-based at the protocol level. Ask for session
@@ -98,6 +104,18 @@ ruff check src tests
 The harmony and organization engines are pure Python and can be tested without
 Ableton. Live integration requires Live to be running with the Remote Script
 enabled.
+
+### Converted MIDI cleanup
+
+The cleaner targets common audio-to-MIDI artifacts rather than simply deleting
+everything outside a scale. It detects very short isolated blips, weak and rare
+pitches, implausible register outliers, overlapping same-pitch fragments, and
+extra simultaneous pitches in melody conversions. Harmony mode preserves
+polyphony. `auto` chooses between melody and harmony behavior from onset density.
+
+Use `preview_converted_midi_cleanup` first and begin around the default strength
+of `0.55`. A lower strength is more conservative. Applied cleanup is grouped into
+one Ableton Undo step, so the original result can be restored immediately.
 
 ## License
 
