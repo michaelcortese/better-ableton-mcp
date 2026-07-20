@@ -34,6 +34,7 @@ theme:
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - Example conversations: examples.md
   - Features:
       - Live control: features/live-control.md
       - Session organization: features/organization.md

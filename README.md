@@ -1,6 +1,6 @@
 # Ableton Organizer MCP
 
-[Documentation](https://michaelcortese.github.io/ableton-organizer-mcp/) · [Complete tool index](https://michaelcortese.github.io/ableton-organizer-mcp/tool-index/)
+[Documentation](https://michaelcortese.github.io/ableton-organizer-mcp/) · [Example conversations](https://michaelcortese.github.io/ableton-organizer-mcp/examples/) · [Complete tool index](https://michaelcortese.github.io/ableton-organizer-mcp/tool-index/)
 
 A custom Ableton Live MCP focused on keeping sets tidy and creating MIDI that
 fits material already in the set. It combines the practical socket-based Live
