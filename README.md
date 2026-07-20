@@ -1,0 +1,104 @@
+# Ableton Organizer MCP
+
+A custom Ableton Live MCP focused on keeping sets tidy and creating MIDI that
+fits material already in the set. It combines the practical socket-based Live
+control of [ahujasid/ableton-mcp](https://github.com/ahujasid/ableton-mcp) with
+the composition direction of
+[FabianTinkl/AbletonMCP](https://github.com/FabianTinkl/AbletonMCP), then adds an
+organization layer designed for repeatable daily use.
+
+## What works
+
+- The upstream control surface: session/track inspection, MIDI/audio track and
+  clip creation, note insertion, transport, browser loading, and Session-to-
+  Arrangement duplication.
+- `preview_session_sort`: classify the entire set without making changes.
+- `sort_session`: one call to rename and recolor tracks, normalize generic clip
+  names, and match clip colors to their tracks. The operation is grouped into a
+  single Ableton Undo step and is safe to run repeatedly.
+- `analyze_track_harmony`: infer key/mode and pitch-class weight from any list
+  of MIDI tracks, using Session clips, Arrangement clips, or both.
+- `generate_for_tracks`: create a melody or chord clip whose scale and pitch
+  choices come from the specified tracks. Supplying an Ableton Group Track
+  automatically includes its descendants. Seeds make melody variants repeatable.
+- No analytics or usage telemetry.
+
+Track reordering is intentionally not automated because Ableton's documented
+Live Object Model does not expose moving or grouping existing tracks.
+
+## Install
+
+Requires Ableton Live 11 or 12 and Python 3.10+.
+
+1. Copy the `AbletonOrganizer_Remote_Script` folder into your User Library's
+   `Remote Scripts` folder. On Windows this is commonly:
+
+   ```text
+   %USERPROFILE%\Documents\Ableton\User Library\Remote Scripts\
+   ```
+
+2. Restart Live, then choose **AbletonOrganizer_Remote_Script** under
+   Preferences → Link, Tempo & MIDI → Control Surface. Leave Input and Output
+   as `None`.
+
+3. From this repository, install the server:
+
+   ```powershell
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -e .
+   ```
+
+4. Add the server to an MCP client. Use absolute paths:
+
+   ```json
+   {
+     "mcpServers": {
+       "ableton-organizer": {
+         "command": "C:\\absolute\\path\\to\\.venv\\Scripts\\python.exe",
+         "args": ["-m", "ableton_organizer_mcp.server"],
+         "cwd": "C:\\absolute\\path\\to\\Ableton MCP"
+       }
+     }
+   }
+   ```
+
+The Remote Script listens on TCP port `9877` by default. Override the client
+side with `ABLETON_HOST` and `ABLETON_PORT` environment variables.
+
+## Example requests
+
+```text
+Preview how you would organize this Ableton set.
+Sort this set: normalize the names and colors of tracks and clips.
+Analyze the harmony in tracks 2, 3, and 6.
+Create an 8-bar melody that goes with tracks 2 and 3; use seed 17.
+Create a 4-bar chord clip for the MIDI material in tracks 1, 4, and 5.
+```
+
+Track and clip indices are zero-based at the protocol level. Ask for session
+information first when the intended tracks are ambiguous.
+
+## Organization conventions
+
+The default palette uses seven stable categories: drums (`10 DRM`), bass
+(`20 BAS`), music (`30 MUS`), vocals (`40 VOX`), effects (`50 FX`), references
+(`60 REF`), and utility tracks (`70 AUX`). Classification considers the track
+name, parent group name, track type, and device names. Edit `CATEGORIES` and
+`KEYWORDS` in `src/ableton_organizer_mcp/organization.py` to match your template.
+
+## Development
+
+```powershell
+pip install -e ".[dev]"
+pytest
+ruff check src tests
+```
+
+The harmony and organization engines are pure Python and can be tested without
+Ableton. Live integration requires Live to be running with the Remote Script
+enabled.
+
+## License
+
+MIT. See `LICENSE` and `NOTICE.md`.
