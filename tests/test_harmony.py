@@ -1,4 +1,4 @@
-from ableton_organizer_mcp.harmony import generate_accompaniment, infer_key
+from better_ableton_mcp.harmony import generate_accompaniment, infer_key
 
 
 def context(notes):
@@ -32,4 +32,3 @@ def test_chords_fill_requested_length():
     result = generate_accompaniment(source, "chords", 8)
     assert len(result["notes"]) == 24
     assert max(note["start_time"] for note in result["notes"]) == 28.0
-

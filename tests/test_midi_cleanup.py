@@ -1,4 +1,4 @@
-from ableton_organizer_mcp.midi_cleanup import (
+from better_ableton_mcp.midi_cleanup import (
     clean_converted_notes,
     clean_midi_context,
     detect_conversion_mode,
@@ -57,4 +57,3 @@ def test_context_preserves_clip_addresses():
     assert result["clips"][0]["track_index"] == 3
     assert result["clips"][0]["view"] == "arrangement"
     assert result["clips"][0]["clip_index"] == 2
-

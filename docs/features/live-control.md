@@ -7,7 +7,7 @@ harmony tools are documented separately.
 
 ## Before you call a tool
 
-- Ableton Live must be running with `AbletonOrganizer_Remote_Script` selected
+- Ableton Live must be running with `BetterAbletonMCP_Remote_Script` selected
   as a Control Surface. The MCP server connects to that script over TCP.
 - `track_index` and `clip_index` are zero-based. A `clip_index` identifies a
   Session View clip slot unless a tool explicitly says Arrangement View.

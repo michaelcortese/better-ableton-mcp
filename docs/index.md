@@ -1,6 +1,6 @@
 # Ableton sessions, organized by conversation
 
-Ableton Organizer MCP lets an MCP-compatible assistant inspect and control Ableton Live, tidy a set in one undoable operation, analyze existing MIDI, and create new musical material that fits it.
+Better Ableton MCP lets an MCP-compatible assistant inspect and control Ableton Live, tidy a set in one undoable operation, analyze existing MIDI, and create new musical material that fits it.
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
 [Example conversations](examples.md){ .md-button }

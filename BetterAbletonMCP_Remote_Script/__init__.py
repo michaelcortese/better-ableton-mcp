@@ -1,4 +1,4 @@
-# AbletonMCP/init.py
+# BetterAbletonMCP_Remote_Script/__init__.py
 from __future__ import absolute_import, print_function, unicode_literals
 
 from _Framework.ControlSurface import ControlSurface
@@ -20,16 +20,16 @@ DEFAULT_PORT = 9877
 HOST = "0.0.0.0"
 
 def create_instance(c_instance):
-    """Create and return the Ableton Organizer MCP script instance."""
-    return AbletonMCP(c_instance)
+    """Create and return the Better Ableton MCP script instance."""
+    return BetterAbletonMCP(c_instance)
 
-class AbletonMCP(ControlSurface):
-    """AbletonMCP Remote Script for Ableton Live"""
+class BetterAbletonMCP(ControlSurface):
+    """Better Ableton MCP Remote Script for Ableton Live."""
     
     def __init__(self, c_instance):
         """Initialize the control surface"""
         ControlSurface.__init__(self, c_instance)
-        self.log_message("AbletonMCP Remote Script initializing...")
+        self.log_message("Better Ableton MCP Remote Script initializing...")
         
         # Socket server for communication
         self.server = None
@@ -43,14 +43,14 @@ class AbletonMCP(ControlSurface):
         # Start the socket server
         self.start_server()
         
-        self.log_message("AbletonMCP initialized")
+        self.log_message("Better Ableton MCP initialized")
         
         # Show a message in Ableton
-        self.show_message("AbletonMCP: Listening for commands on port " + str(DEFAULT_PORT))
+        self.show_message("Better Ableton MCP: Listening for commands on port " + str(DEFAULT_PORT))
     
     def disconnect(self):
         """Called when Ableton closes or the control surface is removed"""
-        self.log_message("AbletonMCP disconnecting...")
+        self.log_message("Better Ableton MCP disconnecting...")
         self.running = False
         
         # Stop the server
@@ -71,7 +71,7 @@ class AbletonMCP(ControlSurface):
                 self.log_message("Client thread still alive during disconnect")
         
         ControlSurface.disconnect(self)
-        self.log_message("AbletonMCP disconnected")
+        self.log_message("Better Ableton MCP disconnected")
     
     def start_server(self):
         """Start the socket server in a separate thread"""
@@ -89,7 +89,7 @@ class AbletonMCP(ControlSurface):
             self.log_message("Server started on port " + str(DEFAULT_PORT))
         except Exception as e:
             self.log_message("Error starting server: " + str(e))
-            self.show_message("AbletonMCP: Error starting server - " + str(e))
+            self.show_message("Better Ableton MCP: Error starting server - " + str(e))
     
     def _server_thread(self):
         """Server thread implementation - handles client connections"""
@@ -103,7 +103,7 @@ class AbletonMCP(ControlSurface):
                     # Accept connections with timeout
                     client, address = self.server.accept()
                     self.log_message("Connection accepted from " + str(address))
-                    self.show_message("AbletonMCP: Client connected")
+                    self.show_message("Better Ableton MCP: Client connected")
                     
                     # Handle client in a separate thread
                     client_thread = threading.Thread(

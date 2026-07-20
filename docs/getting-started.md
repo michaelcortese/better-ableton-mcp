@@ -4,13 +4,13 @@ The integration has two local pieces: an Ableton Remote Script listening inside 
 
 ## 1. Install the Remote Script
 
-Copy the repository's `AbletonOrganizer_Remote_Script` folder into your Ableton User Library's `Remote Scripts` folder. On Windows this is commonly:
+Copy the repository's `BetterAbletonMCP_Remote_Script` folder into your Ableton User Library's `Remote Scripts` folder. On Windows this is commonly:
 
 ```text
 %USERPROFILE%\Documents\Ableton\User Library\Remote Scripts\
 ```
 
-Restart Live. In **Preferences → Link, Tempo & MIDI**, select **AbletonOrganizer_Remote_Script** as a Control Surface. Leave its Input and Output set to `None`.
+Restart Live. In **Preferences → Link, Tempo & MIDI**, select **BetterAbletonMCP_Remote_Script** as a Control Surface. Leave its Input and Output set to `None`.
 
 ## 2. Install the MCP server
 
@@ -39,10 +39,10 @@ Use absolute paths. A typical configuration is:
 ```json
 {
   "mcpServers": {
-    "ableton-organizer": {
+    "better-ableton": {
       "command": "C:\\absolute\\path\\to\\.venv\\Scripts\\python.exe",
-      "args": ["-m", "ableton_organizer_mcp.server"],
-      "cwd": "C:\\absolute\\path\\to\\ableton-organizer-mcp"
+      "args": ["-m", "better_ableton_mcp.server"],
+      "cwd": "C:\\absolute\\path\\to\\better-ableton-mcp"
     }
   }
 }

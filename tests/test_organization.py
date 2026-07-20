@@ -1,4 +1,4 @@
-from ableton_organizer_mcp.organization import build_sort_plan, classify_track
+from better_ableton_mcp.organization import build_sort_plan, classify_track
 
 
 def track(index, name, *, midi=True, devices=None):

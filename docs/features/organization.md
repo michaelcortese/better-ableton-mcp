@@ -51,7 +51,7 @@ Keyword matching is case-insensitive substring matching. A match in the track na
 
 Group tracks are classified from their own names only; their child devices and parent-group context do not determine the group’s category. With no keyword evidence, a MIDI track defaults to music and any other track defaults to utility.
 
-The rules are intentionally predictable rather than learned. To customize the palette or vocabulary for a studio template, edit `CATEGORIES` and `KEYWORDS` in `src/ableton_organizer_mcp/organization.py`.
+The rules are intentionally predictable rather than learned. To customize the palette or vocabulary for a studio template, edit `CATEGORIES` and `KEYWORDS` in `src/better_ableton_mcp/organization.py`.
 
 ## Naming and clip behavior
 
@@ -190,4 +190,3 @@ The Remote Script groups the apply operation with Live’s `begin_undo_step`/`en
 3. Inspect any tracks whose names or device roles are ambiguous; rename them more specifically if needed.
 4. Call `sort_session` with the same options.
 5. If the result is not what you wanted, use Undo once when your Live version supports grouped undo.
-

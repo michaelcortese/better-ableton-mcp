@@ -1,6 +1,6 @@
-# Ableton Organizer MCP
+# Better Ableton MCP
 
-[Documentation](https://michaelcortese.github.io/ableton-organizer-mcp/) · [Example conversations](https://michaelcortese.github.io/ableton-organizer-mcp/examples/) · [Complete tool index](https://michaelcortese.github.io/ableton-organizer-mcp/tool-index/)
+[Documentation](https://michaelcortese.github.io/better-ableton-mcp/) · [Example conversations](https://michaelcortese.github.io/better-ableton-mcp/examples/) · [Complete tool index](https://michaelcortese.github.io/better-ableton-mcp/tool-index/)
 
 A custom Ableton Live MCP focused on keeping sets tidy and creating MIDI that
 fits material already in the set. It combines the practical socket-based Live
@@ -36,14 +36,14 @@ Live Object Model does not expose moving or grouping existing tracks.
 
 Requires Ableton Live 11 or 12 and Python 3.10+.
 
-1. Copy the `AbletonOrganizer_Remote_Script` folder into your User Library's
+1. Copy the `BetterAbletonMCP_Remote_Script` folder into your User Library's
    `Remote Scripts` folder. On Windows this is commonly:
 
    ```text
    %USERPROFILE%\Documents\Ableton\User Library\Remote Scripts\
    ```
 
-2. Restart Live, then choose **AbletonOrganizer_Remote_Script** under
+2. Restart Live, then choose **BetterAbletonMCP_Remote_Script** under
    Preferences → Link, Tempo & MIDI → Control Surface. Leave Input and Output
    as `None`.
 
@@ -60,10 +60,10 @@ Requires Ableton Live 11 or 12 and Python 3.10+.
    ```json
    {
      "mcpServers": {
-       "ableton-organizer": {
+       "better-ableton": {
          "command": "C:\\absolute\\path\\to\\.venv\\Scripts\\python.exe",
-         "args": ["-m", "ableton_organizer_mcp.server"],
-         "cwd": "C:\\absolute\\path\\to\\Ableton MCP"
+         "args": ["-m", "better_ableton_mcp.server"],
+         "cwd": "C:\\absolute\\path\\to\\better-ableton-mcp"
        }
      }
    }
@@ -93,7 +93,7 @@ The default palette uses seven stable categories: drums (`10 DRM`), bass
 (`20 BAS`), music (`30 MUS`), vocals (`40 VOX`), effects (`50 FX`), references
 (`60 REF`), and utility tracks (`70 AUX`). Classification considers the track
 name, parent group name, track type, and device names. Edit `CATEGORIES` and
-`KEYWORDS` in `src/ableton_organizer_mcp/organization.py` to match your template.
+`KEYWORDS` in `src/better_ableton_mcp/organization.py` to match your template.
 
 ## Development
 

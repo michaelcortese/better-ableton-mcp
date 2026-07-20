@@ -1,8 +1,8 @@
-site_name: Ableton Organizer MCP
+site_name: Better Ableton MCP
 site_description: Privacy-first Ableton Live control, organization, harmony analysis, and MIDI generation through MCP
-site_url: https://michaelcortese.github.io/ableton-organizer-mcp/
-repo_url: https://github.com/michaelcortese/ableton-organizer-mcp
-repo_name: michaelcortese/ableton-organizer-mcp
+site_url: https://michaelcortese.github.io/better-ableton-mcp/
+repo_url: https://github.com/michaelcortese/better-ableton-mcp
+repo_name: michaelcortese/better-ableton-mcp
 edit_uri: edit/main/docs/
 
 theme:

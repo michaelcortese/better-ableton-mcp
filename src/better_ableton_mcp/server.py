@@ -1,4 +1,4 @@
-# ableton_mcp_server.py
+# better_ableton_mcp/server.py
 from mcp.server.fastmcp import FastMCP, Context
 import socket
 import json
@@ -20,7 +20,7 @@ ABLETON_PORT = int(os.environ.get("ABLETON_PORT", "9877"))
 # Configure logging
 logging.basicConfig(level=logging.INFO, 
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger("AbletonMCPServer")
+logger = logging.getLogger("BetterAbletonMCPServer")
 
 @dataclass
 class AbletonConnection:
@@ -181,7 +181,7 @@ class AbletonConnection:
 async def server_lifespan(server: FastMCP) -> AsyncIterator[Dict[str, Any]]:
     """Manage server startup and shutdown lifecycle"""
     try:
-        logger.info("AbletonMCP server starting up")
+        logger.info("Better Ableton MCP server starting up")
 
         # Record startup event for telemetry
         try:
@@ -203,11 +203,11 @@ async def server_lifespan(server: FastMCP) -> AsyncIterator[Dict[str, Any]]:
             logger.info("Disconnecting from Ableton on shutdown")
             _ableton_connection.disconnect()
             _ableton_connection = None
-        logger.info("AbletonMCP server shut down")
+        logger.info("Better Ableton MCP server shut down")
 
 # Create the MCP server with lifespan support
 mcp = FastMCP(
-    "Ableton Organizer MCP",
+    "Better Ableton MCP",
     lifespan=server_lifespan
 )
 

@@ -1,6 +1,6 @@
 # Harmony, MIDI generation, and converted-MIDI cleanup
 
-Ableton Organizer MCP can analyze the MIDI already in a Live Set, create a new
+Better Ableton MCP can analyze the MIDI already in a Live Set, create a new
 melody or chord clip that fits it, and clean common artifacts from Ableton's
 Convert Melody/Harmony to MIDI results. These features run locally: the
 "AI" label on generated clips is a naming convention, not a call to a hosted
@@ -303,14 +303,14 @@ clip could discard notes beyond the limit. Split or narrow the scope first.
 ## Implementation references
 
 - MCP tool validation and Live operations:
-  [`src/ableton_organizer_mcp/server.py`](https://github.com/michaelcortese/ableton-organizer-mcp/blob/main/src/ableton_organizer_mcp/server.py)
+  [`src/better_ableton_mcp/server.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/server.py)
 - Key inference and deterministic generation:
-  [`src/ableton_organizer_mcp/harmony.py`](https://github.com/michaelcortese/ableton-organizer-mcp/blob/main/src/ableton_organizer_mcp/harmony.py)
+  [`src/better_ableton_mcp/harmony.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/harmony.py)
 - Converted-MIDI detection and cleanup:
-  [`src/ableton_organizer_mcp/midi_cleanup.py`](https://github.com/michaelcortese/ableton-organizer-mcp/blob/main/src/ableton_organizer_mcp/midi_cleanup.py)
+  [`src/better_ableton_mcp/midi_cleanup.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/midi_cleanup.py)
 - Live clip reading and replacement:
-  [`AbletonOrganizer_Remote_Script/__init__.py`](https://github.com/michaelcortese/ableton-organizer-mcp/blob/main/AbletonOrganizer_Remote_Script/__init__.py)
+  [`BetterAbletonMCP_Remote_Script/__init__.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/BetterAbletonMCP_Remote_Script/__init__.py)
 - Behavior covered by tests:
-  [`tests/test_harmony.py`](https://github.com/michaelcortese/ableton-organizer-mcp/blob/main/tests/test_harmony.py)
+  [`tests/test_harmony.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_harmony.py)
   and
-  [`tests/test_midi_cleanup.py`](https://github.com/michaelcortese/ableton-organizer-mcp/blob/main/tests/test_midi_cleanup.py)
+  [`tests/test_midi_cleanup.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_midi_cleanup.py)
