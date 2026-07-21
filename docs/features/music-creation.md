@@ -1,20 +1,22 @@
 # Harmony, MIDI generation, and converted-MIDI cleanup
 
-Better Ableton MCP can analyze the MIDI already in a Live Set, create a new
-melody or chord clip that fits it, and clean common artifacts from Ableton's
-Convert Melody/Harmony to MIDI results. These features run locally: the
-"AI" label on generated clips is a naming convention, not a call to a hosted
-model or music service.
+Better Ableton MCP can analyze the MIDI already in a Live Set, create new
+melody or chord clips that fit it, derive a chord progression from a selected
+monophonic audio phrase, and clean common artifacts from Ableton's Convert
+Melody/Harmony to MIDI results. These features run locally: the "AI" label on
+generated clips is a naming convention, not a call to a hosted model or music
+service.
 
 Track and clip indices are zero-based. Use the session-inspection tools first if
 you do not know the indices in the current Set.
 
 ## Choosing source material
 
-Harmony analysis and generation read MIDI notes from the tracks supplied in
-`track_indices` or `source_track_indices`. Audio clips are ignored; use Ableton's
-audio-to-MIDI conversion first if audio is the only source. Muted MIDI notes are
-also ignored for key inference.
+`analyze_track_harmony` and `generate_for_tracks` read MIDI notes from the
+tracks supplied in `track_indices` or `source_track_indices`. Audio clips are
+ignored by those two tools; use `generate_chords_for_selected_audio` for a
+warped, monophonic Arrangement phrase, or use Ableton's audio-to-MIDI conversion
+first. Muted MIDI notes are ignored for MIDI key inference.
 
 `clip_scope` controls where the server looks:
 
@@ -23,6 +25,13 @@ also ignored for key inference.
 | `session` | MIDI clips in Session View |
 | `arrangement` | MIDI clips in Arrangement View |
 | `both` | Both views (the default) |
+
+Arrangement-only source material is supported: `analyze_track_harmony` and
+`generate_for_tracks` do not require any Session clips when `clip_scope` is
+`arrangement` (or when `both` finds notes only in Arrangement View). The Remote
+Script normalizes Live's MIDI-note values before sending them to the server, so
+the object-based note API used by current Live 11 and Live 12 releases and the
+older tuple/dictionary representations have the same behavior.
 
 Selecting a Group Track automatically expands the selection to all nested
 descendant tracks. An empty source-track list is interpreted by the Remote
@@ -177,6 +186,134 @@ Generation is algorithmic and intentionally small in scope. It does not inspect
 rhythm, tempo, meter, chord changes, clip boundaries, groove, or Arrangement
 position when composing. Audition and edit the result as a starting point.
 
+## Generate chords for a selected vocal or monophonic audio phrase
+
+### `generate_chords_for_selected_audio`
+
+This high-level tool reads the selected Arrangement audio clip, detects pitches
+from either the active Arrangement Loop or the whole clip, chooses a diatonic
+triad for each requested bar, and creates a populated MIDI clip. The default
+creates a new MIDI track and aligns a four-bar Arrangement clip to the analyzed
+range's start.
+
+Install the optional local analysis dependencies first:
+
+```bash
+pip install -e ".[audio]"
+```
+
+The extra installs `librosa` and `soundfile`. The source format must be readable
+by that local decoder stack. WAV, FLAC, and OGG are dependable choices on
+typical installations; codec support can vary, so convert to WAV if another
+format cannot be read.
+
+### Select the source phrase
+
+For the default `selection_mode="loop"` workflow:
+
+1. In Arrangement View, click the warped vocal or other monophonic audio clip.
+   The track must be Live's selected track and that same clip must be shown in
+   Detail/Clip View.
+2. Drag across the phrase to create an Arrangement time selection.
+3. Press **Cmd-L** on macOS or **Ctrl-L** on Windows. Confirm that Live's
+   Arrangement Loop is enabled and overlaps the clip.
+4. Ask:
+
+   > Make a 4-bar chord progression that works with the selected part of the vocal.
+
+Live does not expose an arbitrary Arrangement time selection through this
+integration. The tool therefore treats the enabled Arrangement Loop as the
+precise selection. If the loop extends beyond the clip, only their intersection
+is analyzed. Set `selection_mode="clip"` to analyze the entire selected Detail
+View clip without requiring an active loop.
+
+For the strongest correspondence, make the selected phrase the same musical
+length as `bars`. The output always has the requested bar count: vocal notes
+after that output window do not affect its chord choices, while bars beyond a
+shorter selection are filled from the inferred key and progression scoring.
+
+### Parameters
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bars` | integer | `4` | Output length from 1 through 64 bars. Bar length follows the Live Set's current time signature. |
+| `selection_mode` | string | `loop` | `loop` analyzes the Arrangement Loop/clip intersection; `clip` analyzes the whole selected Detail View Arrangement clip. |
+| `target_track_index` | integer | `-1` | Existing MIDI track, or `-1` to append and name a new MIDI track. |
+| `target_view` | string | `arrangement` | `arrangement` creates at the analyzed range's start; `session` uses the first empty Session slot. |
+| `seed` | integer | `0` | Deterministic tie-breaker between equally scored progressions. |
+| `minimum_pitch_confidence` | number | `0.65` | pYIN confidence threshold from `0.05` through `1.0`; lower values admit less certain frames. |
+
+Example with explicit arguments:
+
+```json
+{
+  "bars": 4,
+  "selection_mode": "loop",
+  "target_track_index": -1,
+  "target_view": "arrangement",
+  "seed": 12,
+  "minimum_pitch_confidence": 0.65
+}
+```
+
+The response is JSON containing the analyzed track, clip, source range, inferred
+major or natural-minor key and confidence, detected-note count, chosen triad
+names, zero-based scale degrees, seed, and created destination. Chord entries
+use compact lead-sheet names such as `C`, `Am`, and `Bdim`.
+
+### Audio-analysis and harmony behavior
+
+- The feature is intended for a single foreground pitch: lead vocal, whistle,
+  monophonic instrument, or similarly clear material. Polyphonic vocals,
+  backing tracks, dense effects, and noisy recordings can produce misleading
+  pitch estimates.
+- Warp must be enabled, Re-Pitch mode is rejected, and the clip must have at
+  least two warp markers. The tool maps Arrangement beats through those markers
+  to read only the selected source-file range. It applies the clip's coarse and
+  fine transposition before harmony analysis.
+- Pitch detection uses pYIN from C2 through C7. Frames below
+  `minimum_pitch_confidence` and unvoiced frames are discarded; adjacent frames
+  of the same rounded MIDI pitch are merged. The tool fails rather than creating
+  chords when no reliable notes remain.
+- The inferred key uses the same 24-candidate major/natural-minor analyzer as
+  MIDI generation. For each bar, chord scoring favors sustained vocal notes and
+  notes beginning on the bar, then considers functional transitions and smooth
+  triad voice leading. Chords use MIDI pitches 48 through 67 (shown as C2
+  through G3 in Ableton) at velocity 76, one full-bar triad per bar.
+- The result is an algorithmic starting point, not semantic lyric analysis,
+  source separation, polyphonic transcription, or chord recognition.
+
+### Destination, Undo, and rollback
+
+With the defaults, the new track and clip are named
+`AI <key> Vocal Chords`, use the organizer's music color, and start at the
+selected range's Arrangement beat. No instrument is loaded. In Session View,
+the tool creates the clip in the first empty slot and does not preserve the
+Arrangement start position.
+
+For an existing target, the Remote Script requires an unfrozen MIDI track. It
+refuses an Arrangement range that overlaps an existing clip and refuses a
+Session target with no empty slot. It validates note and destination data before
+mutation, groups creation into one Ableton Undo step when Live exposes undo
+grouping, and attempts to delete a partial generated clip or newly created track
+if creation fails. Rollback never deletes an existing user-owned target track.
+As with any best-effort rollback against a host application, check Live if it
+reports that rollback itself failed.
+
+The project supports Live 11 and 12. When the installed Live API supports direct
+Arrangement MIDI-clip creation, the Remote Script uses it. Otherwise it creates
+a temporary Session clip, duplicates it to Arrangement, and deletes the
+temporary clip; that fallback requires an empty Session slot.
+
+### Local file and privacy requirements
+
+Pitch analysis happens in the Python MCP server process and audio samples are
+not uploaded or sent through the MCP protocol. The source path reported by Live
+must be an absolute, readable file path on the MCP server's machine. This works
+naturally when Live and the MCP server run on the same computer. If
+`ABLETON_HOST` points to a different computer, both machines must expose the
+source file at the path Live reports.
+
 ## Clean Ableton audio-to-MIDI conversions
 
 The cleaner targets common artifacts from Ableton's Convert Melody to MIDI and
@@ -295,9 +432,13 @@ clip could discard notes beyond the limit. Split or narrow the scope first.
    key you expect.
 2. Call `generate_for_tracks` with an explicit source list and seed. Audition
    the generated Session clip and edit it as needed.
-3. For audio-to-MIDI results, call `preview_converted_midi_cleanup` with the
+3. To harmonize a vocal directly, select the warped Arrangement clip, loop the
+   intended phrase with **Cmd-L**/**Ctrl-L**, and call
+   `generate_chords_for_selected_audio`. Verify the inferred key and audition
+   the result with an instrument on the generated MIDI track.
+4. For audio-to-MIDI results, call `preview_converted_midi_cleanup` with the
    correct mode and a conservative strength.
-4. Review every clip's before/after count and reason summary, then call
+5. Review every clip's before/after count and reason summary, then call
    `clean_converted_midi` with the same arguments. Use Ableton Undo if needed.
 
 ## Implementation references
@@ -306,11 +447,15 @@ clip could discard notes beyond the limit. Split or narrow the scope first.
   [`src/better_ableton_mcp/server.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/server.py)
 - Key inference and deterministic generation:
   [`src/better_ableton_mcp/harmony.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/harmony.py)
+- Local pitch detection and Warp-marker mapping:
+  [`src/better_ableton_mcp/audio_analysis.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/audio_analysis.py)
 - Converted-MIDI detection and cleanup:
   [`src/better_ableton_mcp/midi_cleanup.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/midi_cleanup.py)
 - Live clip reading and replacement:
   [`BetterAbletonMCP_Remote_Script/__init__.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/BetterAbletonMCP_Remote_Script/__init__.py)
 - Behavior covered by tests:
   [`tests/test_harmony.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_harmony.py)
-  and
-  [`tests/test_midi_cleanup.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_midi_cleanup.py)
+  [`tests/test_audio_analysis.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_audio_analysis.py),
+  [`tests/test_server_audio.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_server_audio.py),
+  [`tests/test_remote_script.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_remote_script.py),
+  and [`tests/test_midi_cleanup.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_midi_cleanup.py)

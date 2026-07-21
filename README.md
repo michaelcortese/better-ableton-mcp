@@ -19,10 +19,14 @@ organization layer designed for repeatable daily use.
   names, and match clip colors to their tracks. The operation is grouped into a
   single Ableton Undo step and is safe to run repeatedly.
 - `analyze_track_harmony`: infer key/mode and pitch-class weight from any list
-  of MIDI tracks, using Session clips, Arrangement clips, or both.
+  of MIDI tracks, using Session clips, Arrangement clips, or both. Tracks with
+  Arrangement MIDI only are supported; Session clips are not required.
 - `generate_for_tracks`: create a melody or chord clip whose scale and pitch
   choices come from the specified tracks. Supplying an Ableton Group Track
   automatically includes its descendants. Seeds make melody variants repeatable.
+- `generate_chords_for_selected_audio`: analyze a warped, monophonic vocal or
+  other audio phrase locally and create a meter-aware chord progression aligned
+  to it in Arrangement View. Use Live's Arrangement Loop to mark the phrase.
 - `preview_converted_midi_cleanup`: inspect noise from Ableton's Convert Melody
   or Harmony to MIDI without changing the clip.
 - `clean_converted_midi`: conservatively remove conversion artifacts across
@@ -55,6 +59,13 @@ Requires Ableton Live 11 or 12 and Python 3.10+.
    pip install -e .
    ```
 
+   To generate chords from selected audio, install the optional local audio
+   analysis dependencies instead:
+
+   ```powershell
+   pip install -e ".[audio]"
+   ```
+
 4. Add the server to an MCP client. Use absolute paths:
 
    ```json
@@ -80,12 +91,21 @@ Sort this set: normalize the names and colors of tracks and clips.
 Analyze the harmony in tracks 2, 3, and 6.
 Create an 8-bar melody that goes with tracks 2 and 3; use seed 17.
 Create a 4-bar chord clip for the MIDI material in tracks 1, 4, and 5.
+Make a 4-bar chord progression that works with the selected part of the vocal.
 Preview cleanup of the converted melody on track 7 at strength 0.5.
 Clean the converted harmony on track 4, preserving chords.
 ```
 
 Track and clip indices are zero-based at the protocol level. Ask for session
 information first when the intended tracks are ambiguous.
+
+For the selected-vocal request, click a warped Arrangement audio clip so it is
+shown in Clip View, select the phrase, and press **Cmd-L** on macOS or
+**Ctrl-L** on Windows to set and enable the Arrangement Loop. The audio must be
+monophonic, use any Warp mode except Re-Pitch, and be readable from the machine
+running the MCP server. Analysis and chord generation stay local. The default
+creates a new MIDI track and a four-bar Arrangement clip at the loop start; it
+does not load an instrument.
 
 ## Organization conventions
 
@@ -98,7 +118,7 @@ name, parent group name, track type, and device names. Edit `CATEGORIES` and
 ## Development
 
 ```powershell
-pip install -e ".[dev]"
+pip install -e ".[dev,audio]"
 pytest
 ruff check src tests
 ```

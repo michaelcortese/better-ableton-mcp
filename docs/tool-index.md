@@ -1,6 +1,6 @@
 # Tool index
 
-All 29 exported MCP tools are listed here. Detailed behavior, parameters, examples, and caveats live on the linked feature pages.
+All 30 exported MCP tools are listed here. Detailed behavior, parameters, examples, and caveats live on the linked feature pages.
 
 ## Session, tracks, and clips
 
@@ -52,6 +52,7 @@ See [Session organization](features/organization.md).
 | --- | --- |
 | `analyze_track_harmony` | Infer key, mode, and pitch-class weight from MIDI. |
 | `generate_for_tracks` | Create melody or chord material fitted to source tracks. |
+| `generate_chords_for_selected_audio` | Analyze a selected monophonic Arrangement audio phrase locally and create matching chords. |
 | `preview_converted_midi_cleanup` | Report likely conversion artifacts without editing notes. |
 | `clean_converted_midi` | Clean converted MIDI in one Ableton Undo step. |
 
