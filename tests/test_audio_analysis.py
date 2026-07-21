@@ -5,7 +5,7 @@ import pytest
 from better_ableton_mcp.audio_analysis import (
     analyze_selected_audio,
     arrangement_beat_to_source_seconds,
-    frames_to_notes,
+    frames_to_harmonic_analysis,
     source_seconds_to_arrangement_beat,
 )
 
@@ -36,28 +36,29 @@ def test_warp_mapping_round_trips_arrangement_beats():
     assert source_seconds_to_arrangement_beat(context, source_time) == pytest.approx(10.5)
 
 
-def test_pitch_frames_merge_and_apply_clip_transposition():
+def test_pitch_frames_become_audio_domain_evidence_and_apply_transposition():
     context = audio_context(pitch_coarse=2)
     c4 = 440.0 * 2 ** ((60 - 69) / 12)
 
-    notes = frames_to_notes(
+    analysis = frames_to_harmonic_analysis(
         context,
         frequencies=[c4, c4, c4, math.nan],
         probabilities=[0.9, 0.92, 0.88, 0.0],
         source_times=[0.0, 0.125, 0.25, 0.375],
     )
 
-    assert len(notes) == 1
-    assert notes[0]["pitch"] == 62
-    assert notes[0]["start_time"] == 0.0
-    assert notes[0]["duration"] == pytest.approx(0.75)
+    assert len(analysis.observations) == 3
+    assert {observation.pitch_class for observation in analysis.observations} == {2}
+    assert analysis.observations[0].beat == 0.0
+    assert analysis.observations[0].duration == pytest.approx(0.25)
+    assert analysis.pitch_class_weights[2] > 0.0
 
 
 def test_low_confidence_frames_are_ignored():
     context = audio_context()
     a4 = 440.0
 
-    notes = frames_to_notes(
+    analysis = frames_to_harmonic_analysis(
         context,
         frequencies=[a4, a4],
         probabilities=[0.4, 0.5],
@@ -65,7 +66,8 @@ def test_low_confidence_frames_are_ignored():
         minimum_confidence=0.65,
     )
 
-    assert notes == []
+    assert analysis.observations == ()
+    assert sum(analysis.pitch_class_weights) == 0.0
 
 
 def test_analyzes_synthetic_monophonic_audio(tmp_path):
@@ -90,5 +92,6 @@ def test_analyzes_synthetic_monophonic_audio(tmp_path):
 
     result = analyze_selected_audio(context)
 
-    assert result["note_count"] >= 1
-    assert {note["pitch"] for note in result["tracks"][0]["clips"][0]["notes"]} == {69}
+    assert result.voiced_frame_count >= 1
+    assert {observation.pitch_class for observation in result.observations} == {9}
+    assert result.track_name == "Vocal"

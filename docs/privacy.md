@@ -15,7 +15,8 @@ MCP client  ⇄  Python MCP server  ⇄  TCP socket  ⇄  Ableton Remote Script 
   to the selected Arrangement Loop or Detail View clip. `librosa` and
   `soundfile` decode and analyze that range in the local MCP server process;
   audio samples are not sent across the MCP protocol to the assistant or to a
-  hosted analysis service.
+  hosted analysis service. The server derives beat-aligned pitch-class evidence
+  directly from audio; it does not create an intermediate MIDI transcription.
 - Generated MIDI and organization plans are computed locally.
 - No cloud service is required by the server itself.
 
@@ -42,7 +43,9 @@ Your MCP client may have its own data-handling policy. Review that separately if
 Selected-audio chord generation can infer pitch from a warped, monophonic
 Arrangement audio clip. It requires the optional `audio` dependencies, a source
 file visible to the MCP server, at least two warp markers, and a Warp mode other
-than Re-Pitch. It is not a polyphonic transcription or chord-recognition tool.
+than Re-Pitch. One request can analyze at most 300 seconds of mapped source
+audio. It is not a polyphonic transcription or chord-recognition tool. Its
+output is a newly generated MIDI chord clip.
 The other harmony tools still use MIDI note data only, and audio-to-MIDI cleanup
 still operates on MIDI clips that Live has already converted.
 

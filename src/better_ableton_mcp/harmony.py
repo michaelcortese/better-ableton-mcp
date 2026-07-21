@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from typing import Any
+from typing import Any, Mapping, Sequence
+
+from .audio_analysis import AudioHarmonicAnalysis
 
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 SCALES = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10)}
@@ -20,12 +22,27 @@ def _flatten_notes(context: dict[str, Any]) -> list[dict[str, Any]]:
 
 def infer_key(context: dict[str, Any]) -> dict[str, Any]:
     notes = _flatten_notes(context)
-    if not notes:
-        return {"root": 0, "mode": "minor", "name": "C minor", "confidence": 0.0, "pitch_classes": {}}
-
     histogram: Counter[int] = Counter()
     for note in notes:
         histogram[int(note["pitch"]) % 12] += max(0.125, float(note.get("duration", 0.25)))
+
+    return infer_key_from_pitch_class_weights(histogram)
+
+
+def infer_key_from_pitch_class_weights(
+    weights: Mapping[int, float] | Sequence[float],
+) -> dict[str, Any]:
+    """Infer a key from octave-independent harmonic evidence."""
+    if isinstance(weights, Mapping):
+        histogram = Counter(
+            {int(pitch_class) % 12: float(weight) for pitch_class, weight in weights.items()}
+        )
+    else:
+        histogram = Counter(
+            {pitch_class: float(weight) for pitch_class, weight in enumerate(weights) if weight > 0.0}
+        )
+    if not histogram or sum(histogram.values()) <= 0.0:
+        return {"root": 0, "mode": "minor", "name": "C minor", "confidence": 0.0, "pitch_classes": {}}
 
     candidates = []
     total = sum(histogram.values()) or 1.0
@@ -107,15 +124,24 @@ def _triad_name(pitch_classes: tuple[int, int, int]) -> str:
 
 
 def generate_vocal_chords(
-    context: dict[str, Any],
+    analysis: AudioHarmonicAnalysis,
     bars: int,
     *,
     beats_per_bar: float = 4.0,
+    output_length_beats: float | None = None,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Choose diatonic chords by vocal-note fit, progression flow, and voice leading."""
-    key = infer_key(context)
-    notes = _flatten_notes(context)
+    """Choose chords directly from beat-aligned vocal pitch-class evidence."""
+    if bars < 1:
+        raise ValueError("bars must be at least 1")
+    if beats_per_bar <= 0.0:
+        raise ValueError("beats_per_bar must be positive")
+    if output_length_beats is None:
+        output_length_beats = bars * beats_per_bar
+    if output_length_beats <= 0.0:
+        raise ValueError("output_length_beats must be positive")
+
+    key = infer_key_from_pitch_class_weights(analysis.pitch_class_weights)
     root = int(key["root"])
     mode = str(key["mode"])
     rng = random.Random(seed)
@@ -134,15 +160,16 @@ def generate_vocal_chords(
     vocal_by_bar = []
     for bar in range(bars):
         bar_start = bar * beats_per_bar
-        bar_end = bar_start + beats_per_bar
+        bar_end = min(float(output_length_beats), bar_start + beats_per_bar)
         weights: Counter[int] = Counter()
-        for note in notes:
-            note_start = float(note.get("start_time", 0.0))
-            note_end = note_start + float(note.get("duration", 0.25))
-            overlap = max(0.0, min(note_end, bar_end) - max(note_start, bar_start))
+        for observation in analysis.observations:
+            observation_end = observation.beat + observation.duration
+            overlap = max(
+                0.0,
+                min(observation_end, bar_end) - max(observation.beat, bar_start),
+            )
             if overlap:
-                onset_bonus = 1.25 if abs(note_start - bar_start) < 0.25 else 1.0
-                weights[int(note["pitch"]) % 12] += overlap * onset_bonus
+                weights[observation.pitch_class] += overlap * observation.confidence
         vocal_by_bar.append(weights)
 
     paths = []
@@ -172,6 +199,10 @@ def generate_vocal_chords(
     chord_names = []
     previous_voicing = None
     for bar, degree in enumerate(degrees):
+        chord_start = bar * beats_per_bar
+        chord_duration = min(beats_per_bar, float(output_length_beats) - chord_start)
+        if chord_duration <= 0.0:
+            break
         pitch_classes = _diatonic_triad(root, mode, degree)
         voicing = _voice_triad(pitch_classes, previous_voicing)
         previous_voicing = voicing
@@ -180,8 +211,8 @@ def generate_vocal_chords(
             generated.append(
                 {
                     "pitch": pitch,
-                    "start_time": round(bar * beats_per_bar, 6),
-                    "duration": round(beats_per_bar, 6),
+                    "start_time": round(chord_start, 6),
+                    "duration": round(chord_duration, 6),
                     "velocity": 76,
                 }
             )
@@ -189,6 +220,7 @@ def generate_vocal_chords(
         "key": key,
         "kind": "chords",
         "bars": bars,
+        "length_beats": round(float(output_length_beats), 6),
         "notes": generated,
         "degrees": degrees,
         "chords": chord_names,

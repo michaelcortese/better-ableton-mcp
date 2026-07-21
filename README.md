@@ -25,8 +25,10 @@ organization layer designed for repeatable daily use.
   choices come from the specified tracks. Supplying an Ableton Group Track
   automatically includes its descendants. Seeds make melody variants repeatable.
 - `generate_chords_for_selected_audio`: analyze a warped, monophonic vocal or
-  other audio phrase locally and create a meter-aware chord progression aligned
-  to it in Arrangement View. Use Live's Arrangement Loop to mark the phrase.
+  other audio phrase directly from its source audio—without converting it to
+  MIDI—and create a meter-aware MIDI chord progression aligned to it. By
+  default it analyzes the whole selected Arrangement clip; an Arrangement Loop
+  can instead mark a shorter phrase.
 - `preview_converted_midi_cleanup`: inspect noise from Ableton's Convert Melody
   or Harmony to MIDI without changing the clip.
 - `clean_converted_midi`: conservatively remove conversion artifacts across
@@ -91,7 +93,7 @@ Sort this set: normalize the names and colors of tracks and clips.
 Analyze the harmony in tracks 2, 3, and 6.
 Create an 8-bar melody that goes with tracks 2 and 3; use seed 17.
 Create a 4-bar chord clip for the MIDI material in tracks 1, 4, and 5.
-Make a 4-bar chord progression that works with the selected part of the vocal.
+Make a chord progression that goes with the selected vocal clip.
 Preview cleanup of the converted melody on track 7 at strength 0.5.
 Clean the converted harmony on track 4, preserving chords.
 ```
@@ -100,12 +102,15 @@ Track and clip indices are zero-based at the protocol level. Ask for session
 information first when the intended tracks are ambiguous.
 
 For the selected-vocal request, click a warped Arrangement audio clip so it is
-shown in Clip View, select the phrase, and press **Cmd-L** on macOS or
-**Ctrl-L** on Windows to set and enable the Arrangement Loop. The audio must be
-monophonic, use any Warp mode except Re-Pitch, and be readable from the machine
-running the MCP server. Analysis and chord generation stay local. The default
-creates a new MIDI track and a four-bar Arrangement clip at the loop start; it
-does not load an instrument.
+shown in Clip View. The audio must be monophonic, use any Warp mode except
+Re-Pitch, and be readable from the machine running the MCP server. Analysis and
+chord generation stay local, and no intermediate MIDI transcription is
+created. The defaults (`selection_mode="clip"`, `bars=0`) analyze the whole clip,
+create a new MIDI track, and put an exact-duration MIDI chord clip at the audio
+clip's start; no instrument is loaded. To analyze only a phrase, set and enable
+Live's Arrangement Loop with **Cmd-L**/**Ctrl-L** and use
+`selection_mode="loop"`. Analysis is limited to 300 seconds of source audio per
+request.
 
 ## Organization conventions
 

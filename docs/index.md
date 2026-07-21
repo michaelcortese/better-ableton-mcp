@@ -1,42 +1,43 @@
-# Ableton sessions, organized by conversation
+# Better Ableton MCP documentation
 
-Better Ableton MCP lets an MCP-compatible assistant inspect and control Ableton Live, tidy a set in one undoable operation, analyze existing MIDI, and create new musical material that fits it.
+Better Ableton MCP is a local MCP server and Ableton Remote Script for inspecting and controlling Ableton Live. This documentation covers installation, connection setup, the available tools, their behavior, and current limitations.
 
-[Get started](getting-started.md){ .md-button .md-button--primary }
-[Example conversations](examples.md){ .md-button }
-[Browse all 30 tools](tool-index.md){ .md-button }
+[Installation](getting-started.md){ .md-button .md-button--primary }
+[Tool reference](tool-index.md){ .md-button }
+[Usage examples](examples.md){ .md-button }
 
-## What makes it useful
+## Capabilities
 
-### Control Live
+### Session and transport control
 
-Inspect sessions and tracks, create tracks and clips, add notes, browse and load devices, control playback, and move material into Arrangement View.
+Inspect sets, tracks, Session clips, Arrangement clips, devices, and transport state. Tools can create tracks and clips, add notes, browse and load devices, control playback, and copy Session material into Arrangement View.
 
-### Organize safely
+### Session organization
 
-Preview a deterministic sort, then normalize names and colors across tracks and clips in a single Ableton Undo step. Repeated runs do not stack prefixes.
+Preview or apply deterministic track and clip naming and color rules. Applied organization runs as a single Ableton Undo step and does not stack prefixes on repeated runs.
 
-### Write in context
+### MIDI analysis and generation
 
-Infer key and pitch-class emphasis from selected Session or Arrangement clips, then generate repeatable melody or chord ideas from that material.
+Analyze selected Session or Arrangement MIDI clips for key and pitch-class emphasis, then generate seeded melody or chord clips from the result.
 
 ### Harmonize selected vocals
 
-Mark a warped, monophonic Arrangement phrase with Live's Loop and create a
-meter-aware chord progression from locally detected pitches.
+Analyze a warped, monophonic Arrangement vocal phrase directly from local audio
+and create a meter-aware MIDI chord progression aligned with its changing pitch
+content. The workflow does not create an intermediate MIDI transcription.
 
-### Clean converted MIDI
+### Converted-MIDI cleanup
 
-Preview and remove common audio-to-MIDI conversion artifacts while respecting the different needs of monophonic melodies and polyphonic harmony.
+Preview or remove common audio-to-MIDI conversion artifacts using separate handling for monophonic melody and polyphonic harmony.
 
-## Example conversations
+## Request examples
 
 ```text
 Show me the tracks and clips in this set.
 Preview how you would organize everything, but do not change it yet.
 Clean the converted melody MIDI on track 4 conservatively.
 Create an 8-bar melody that fits tracks 2 and 3, using seed 17.
-Make a 4-bar chord progression that works with the selected part of the vocal.
+Make a chord progression that goes with the selected vocal clip.
 Copy the new clip into Arrangement View at beat 32.
 ```
 

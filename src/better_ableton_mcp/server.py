@@ -3,6 +3,7 @@ from mcp.server.fastmcp import FastMCP, Context
 import socket
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass
 from contextlib import asynccontextmanager
@@ -1182,8 +1183,8 @@ def generate_for_tracks(
 @mcp.tool()
 def generate_chords_for_selected_audio(
     ctx: Context,
-    bars: int = 4,
-    selection_mode: str = "loop",
+    bars: int = 0,
+    selection_mode: str = "clip",
     target_track_index: int = -1,
     target_view: str = "arrangement",
     seed: int = 0,
@@ -1191,15 +1192,16 @@ def generate_chords_for_selected_audio(
 ) -> str:
     """Create chords that fit the selected vocal or monophonic audio phrase.
 
-    For a selected part of an Arrangement clip, select the phrase in Live and
-    press Cmd-L/Ctrl-L first; selection_mode='loop' analyzes the overlapping
-    Arrangement Loop. selection_mode='clip' analyzes the entire Detail View
-    audio clip. Audio stays local. The default creates a new MIDI track and an
-    Arrangement clip aligned to the analyzed phrase.
+    selection_mode='clip' analyzes the entire audio clip shown in Detail View.
+    To analyze only part of it, mark the phrase with Live's Arrangement Loop and
+    use selection_mode='loop'. Audio stays local and is reduced directly to beat-aligned
+    pitch-class evidence; no intermediate MIDI conversion is created. bars=0
+    follows the full selected duration. The result is a MIDI chord clip aligned
+    to the analyzed phrase.
     """
     del ctx
-    if not 1 <= bars <= 64:
-        return "Error: bars must be between 1 and 64"
+    if not 0 <= bars <= 64:
+        return "Error: bars must be 0 (auto) or between 1 and 64"
     if selection_mode not in {"loop", "clip"}:
         return "Error: selection_mode must be 'loop' or 'clip'"
     if target_view not in {"arrangement", "session"}:
@@ -1220,10 +1222,22 @@ def generate_chords_for_selected_audio(
         if numerator <= 0 or denominator <= 0:
             raise ValueError("The Live Set has an invalid time signature")
         beats_per_bar = numerator * 4.0 / denominator
+        selection_length = float(selection["selection_end"]) - float(
+            selection["selection_start"]
+        )
+        if selection_length <= 0.0:
+            raise ValueError("The selected audio range must have positive length")
+        resolved_bars = (
+            max(1, int(math.ceil(selection_length / beats_per_bar - 1e-9)))
+            if bars == 0
+            else bars
+        )
+        output_length = selection_length if bars == 0 else resolved_bars * beats_per_bar
         generated = generate_vocal_chords(
             audio_context,
-            bars,
+            resolved_bars,
             beats_per_bar=beats_per_bar,
+            output_length_beats=output_length,
             seed=seed,
         )
         track_name = f"AI {generated['key']['name']} Vocal Chords"
@@ -1236,7 +1250,7 @@ def generate_chords_for_selected_audio(
                 "track_index": target_track_index,
                 "target_view": target_view,
                 "destination_time": destination_time,
-                "length": float(bars * beats_per_bar),
+                "length": float(generated["length_beats"]),
                 "name": track_name,
                 "color": CATEGORIES["music"]["color"],
                 "notes": generated["notes"],
@@ -1255,7 +1269,11 @@ def generate_chords_for_selected_audio(
                     "end": selection["selection_end"],
                 },
                 "analysis": generated["key"],
-                "detected_note_count": audio_context["note_count"],
+                "analysis_mode": "direct_audio_pitch_class",
+                "detected_pitch_frame_count": audio_context.voiced_frame_count,
+                "mean_pitch_confidence": audio_context.mean_confidence,
+                "bars": resolved_bars,
+                "length_beats": generated["length_beats"],
                 "chords": generated["chords"],
                 "degrees": generated["degrees"],
                 "created": created,

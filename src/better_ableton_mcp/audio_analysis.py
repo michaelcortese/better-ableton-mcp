@@ -1,10 +1,44 @@
-"""Local monophonic pitch analysis for selected Ableton audio clips."""
+"""Local, audio-native harmonic analysis for selected Ableton clips."""
 
 from __future__ import annotations
 
 import math
 import os
+from dataclasses import dataclass
+from statistics import median
 from typing import Any, Iterable, Sequence
+
+
+ANALYSIS_SAMPLE_RATE = 22_050
+MAX_ANALYSIS_SECONDS = 300.0
+
+
+@dataclass(frozen=True)
+class PitchClassObservation:
+    """A voiced audio frame positioned on the selected clip's beat timeline."""
+
+    beat: float
+    duration: float
+    pitch_class: int
+    confidence: float
+
+
+@dataclass(frozen=True)
+class AudioHarmonicAnalysis:
+    """Harmonic evidence extracted directly from audio, without MIDI note events."""
+
+    track_index: int
+    track_name: str
+    clip_index: int
+    clip_name: str
+    selection_length_beats: float
+    observations: tuple[PitchClassObservation, ...]
+    pitch_class_weights: tuple[float, ...]
+    mean_confidence: float
+
+    @property
+    def voiced_frame_count(self) -> int:
+        return len(self.observations)
 
 
 def _interpolate(value: float, points: Sequence[tuple[float, float]]) -> float:
@@ -44,24 +78,43 @@ def source_seconds_to_arrangement_beat(context: dict[str, Any], seconds: float) 
     return float(context["clip_start"]) + clip_beat - float(context["start_marker"])
 
 
-def frames_to_notes(
+def frames_to_harmonic_analysis(
     context: dict[str, Any],
     frequencies: Iterable[float],
     probabilities: Iterable[float],
     source_times: Iterable[float],
     *,
     minimum_confidence: float = 0.65,
-) -> list[dict[str, Any]]:
-    """Merge voiced pitch frames into the existing normalized MIDI-note shape."""
+) -> AudioHarmonicAnalysis:
+    """Turn pitch-detector frames into beat-aligned pitch-class evidence.
+
+    The result deliberately contains no MIDI-note representation. Frequencies
+    are reduced to octave-independent pitch classes because chord selection
+    needs harmonic membership and duration, not a transcription.
+    """
     transpose = float(context.get("pitch_coarse", 0.0)) + float(
         context.get("pitch_fine", 0.0)
     ) / 100.0
     selection_start = float(context["selection_start"])
     selection_end = float(context["selection_end"])
-    frames = []
-    for frequency, probability, source_time in zip(frequencies, probabilities, source_times):
-        frequency = float(frequency)
-        probability = float(probability)
+    selection_length = selection_end - selection_start
+    if selection_length <= 0.0:
+        raise ValueError("The selected audio range must have positive length")
+
+    frames = list(zip(frequencies, probabilities, source_times))
+    source_steps = [
+        float(right[2]) - float(left[2])
+        for left, right in zip(frames, frames[1:])
+        if float(right[2]) > float(left[2])
+    ]
+    default_source_step = median(source_steps) if source_steps else 256.0 / ANALYSIS_SAMPLE_RATE
+    observations: list[PitchClassObservation] = []
+    pitch_class_weights = [0.0] * 12
+
+    for index, (frequency_value, probability_value, source_time_value) in enumerate(frames):
+        frequency = float(frequency_value)
+        probability = float(probability_value)
+        source_time = float(source_time_value)
         if (
             not math.isfinite(frequency)
             or frequency <= 0.0
@@ -69,56 +122,52 @@ def frames_to_notes(
             or probability < minimum_confidence
         ):
             continue
-        global_beat = source_seconds_to_arrangement_beat(context, float(source_time))
-        if global_beat < selection_start - 1e-6 or global_beat > selection_end + 1e-6:
+
+        global_beat = source_seconds_to_arrangement_beat(context, source_time)
+        if global_beat < selection_start - 1e-6 or global_beat >= selection_end:
             continue
-        pitch = int(round(69.0 + 12.0 * math.log2(frequency / 440.0) + transpose))
-        frames.append((max(0, min(127, pitch)), global_beat - selection_start, probability))
-
-    if not frames:
-        return []
-    frames.sort(key=lambda item: item[1])
-    positive_steps = [
-        right[1] - left[1]
-        for left, right in zip(frames, frames[1:])
-        if right[1] > left[1]
-    ]
-    typical_step = sorted(positive_steps)[len(positive_steps) // 2] if positive_steps else 0.125
-    max_gap = max(0.125, typical_step * 1.75)
-
-    groups: list[list[tuple[int, float, float]]] = []
-    for frame in frames:
-        if not groups or frame[0] != groups[-1][-1][0] or frame[1] - groups[-1][-1][1] > max_gap:
-            groups.append([frame])
-        else:
-            groups[-1].append(frame)
-
-    notes = []
-    selection_length = selection_end - selection_start
-    for group in groups:
-        start = group[0][1]
-        end = min(selection_length, group[-1][1] + typical_step)
-        duration = end - start
-        if duration < 0.125:
-            continue
-        confidence = sum(item[2] for item in group) / len(group)
-        notes.append(
-            {
-                "pitch": group[0][0],
-                "start_time": round(start, 6),
-                "duration": round(duration, 6),
-                "velocity": round(64.0 + confidence * 40.0, 2),
-                "mute": False,
-                "confidence": round(confidence, 4),
-            }
+        next_source_time = (
+            float(frames[index + 1][2])
+            if index + 1 < len(frames)
+            else source_time + default_source_step
         )
-    return notes
+        next_global_beat = source_seconds_to_arrangement_beat(context, next_source_time)
+        duration = max(0.0, min(selection_end, next_global_beat) - max(selection_start, global_beat))
+        if duration <= 1e-9:
+            continue
+
+        semitones_from_c = 9.0 + 12.0 * math.log2(frequency / 440.0) + transpose
+        pitch_class = int(round(semitones_from_c)) % 12
+        observation = PitchClassObservation(
+            beat=round(max(0.0, global_beat - selection_start), 6),
+            duration=round(duration, 6),
+            pitch_class=pitch_class,
+            confidence=round(probability, 4),
+        )
+        observations.append(observation)
+        pitch_class_weights[pitch_class] += duration * probability
+
+    mean_confidence = (
+        sum(observation.confidence for observation in observations) / len(observations)
+        if observations
+        else 0.0
+    )
+    return AudioHarmonicAnalysis(
+        track_index=int(context.get("selected_track_index", -1)),
+        track_name=str(context.get("selected_track_name", "Selected audio")),
+        clip_index=int(context.get("clip_index", -1)),
+        clip_name=str(context.get("clip_name", "Selected audio")),
+        selection_length_beats=selection_length,
+        observations=tuple(observations),
+        pitch_class_weights=tuple(round(weight, 6) for weight in pitch_class_weights),
+        mean_confidence=round(mean_confidence, 4),
+    )
 
 
 def analyze_selected_audio(
     context: dict[str, Any], *, minimum_confidence: float = 0.65
-) -> dict[str, Any]:
-    """Analyze a warped vocal region locally and return a MIDI analysis context."""
+) -> AudioHarmonicAnalysis:
+    """Extract beat-aligned harmonic evidence directly from a warped vocal clip."""
     if not bool(context.get("warping", False)):
         raise ValueError("Selected audio must have Warp enabled")
     if int(context.get("warp_mode", -1)) == 3:
@@ -134,8 +183,14 @@ def analyze_selected_audio(
     if source_end <= source_start:
         raise ValueError("The selected audio range has invalid warp-marker timing")
     analysis_start = max(0.0, source_start)
-    if source_end <= analysis_start:
+    analysis_duration = source_end - analysis_start
+    if analysis_duration <= 0.0:
         raise ValueError("The selected audio range falls before the start of the source file")
+    if analysis_duration > MAX_ANALYSIS_SECONDS:
+        raise ValueError(
+            f"The selected audio range is longer than the {int(MAX_ANALYSIS_SECONDS)}-second "
+            "analysis limit; select a shorter phrase"
+        )
 
     try:
         import librosa
@@ -145,17 +200,17 @@ def analyze_selected_audio(
 
     audio, sample_rate = librosa.load(
         path,
-        sr=None,
+        sr=ANALYSIS_SAMPLE_RATE,
         mono=True,
         offset=analysis_start,
-        duration=source_end - analysis_start,
+        duration=analysis_duration,
     )
     if not len(audio):
         raise ValueError("The selected audio range contains no readable samples")
     hop_length = 256
     frequencies, _, probabilities = librosa.pyin(
         audio,
-        fmin=librosa.note_to_hz("C2"),
+        fmin=librosa.note_to_hz("A1"),
         fmax=librosa.note_to_hz("C7"),
         sr=sample_rate,
         frame_length=2048,
@@ -165,36 +220,16 @@ def analyze_selected_audio(
     relative_times = librosa.frames_to_time(
         np.arange(len(frequencies)), sr=sample_rate, hop_length=hop_length
     )
-    source_times = relative_times + analysis_start
-    notes = frames_to_notes(
+    analysis = frames_to_harmonic_analysis(
         context,
         frequencies,
         probabilities,
-        source_times,
+        relative_times + analysis_start,
         minimum_confidence=minimum_confidence,
     )
-    if not notes:
+    if not analysis.observations:
         raise ValueError(
             "No reliable vocal pitches were detected; lower minimum_pitch_confidence "
             "or choose a clearer monophonic phrase"
         )
-    return {
-        "tracks": [
-            {
-                "index": int(context["selected_track_index"]),
-                "name": context.get("selected_track_name", "Selected audio"),
-                "clips": [
-                    {
-                        "view": "arrangement",
-                        "index": int(context["clip_index"]),
-                        "name": context.get("clip_name", "Selected audio"),
-                        "length": float(context["selection_end"])
-                        - float(context["selection_start"]),
-                        "notes": notes,
-                    }
-                ],
-            }
-        ],
-        "note_count": len(notes),
-        "truncated": False,
-    }
+    return analysis

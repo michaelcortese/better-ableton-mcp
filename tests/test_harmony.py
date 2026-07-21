@@ -1,3 +1,4 @@
+from better_ableton_mcp.audio_analysis import AudioHarmonicAnalysis, PitchClassObservation
 from better_ableton_mcp.harmony import generate_accompaniment, generate_vocal_chords, infer_key
 
 
@@ -35,23 +36,50 @@ def test_chords_fill_requested_length():
 
 
 def test_vocal_chords_favor_sustained_vocal_pitch_and_are_repeatable():
-    source = context(
-        [
-            {"pitch": 60, "duration": 4, "start_time": 0},
-            {"pitch": 64, "duration": 4, "start_time": 4},
-            {"pitch": 67, "duration": 4, "start_time": 8},
-            {"pitch": 60, "duration": 4, "start_time": 12},
-        ]
+    pitch_classes = (0, 4, 7, 0)
+    weights = [0.0] * 12
+    observations = []
+    for bar, pitch_class in enumerate(pitch_classes):
+        observations.append(PitchClassObservation(bar * 4.0, 4.0, pitch_class, 0.95))
+        weights[pitch_class] += 3.8
+    source = AudioHarmonicAnalysis(
+        track_index=2,
+        track_name="Vocal",
+        clip_index=0,
+        clip_name="Verse",
+        selection_length_beats=16.0,
+        observations=tuple(observations),
+        pitch_class_weights=tuple(weights),
+        mean_confidence=0.95,
     )
 
     first = generate_vocal_chords(source, 4, seed=9)
     second = generate_vocal_chords(source, 4, seed=9)
 
     assert first == second
-    for bar, vocal_pitch in enumerate((60, 64, 67, 60)):
+    for bar, vocal_pitch_class in enumerate(pitch_classes):
         chord_pitch_classes = {
             note["pitch"] % 12
             for note in first["notes"]
             if note["start_time"] == float(bar * 4)
         }
-        assert vocal_pitch % 12 in chord_pitch_classes
+        assert vocal_pitch_class in chord_pitch_classes
+
+
+def test_vocal_chords_trim_the_last_chord_to_selected_audio_length():
+    source = AudioHarmonicAnalysis(
+        track_index=2,
+        track_name="Vocal",
+        clip_index=0,
+        clip_name="Phrase",
+        selection_length_beats=10.0,
+        observations=(PitchClassObservation(0.0, 10.0, 0, 0.9),),
+        pitch_class_weights=(9.0,) + (0.0,) * 11,
+        mean_confidence=0.9,
+    )
+
+    result = generate_vocal_chords(source, 3, output_length_beats=10.0)
+
+    final_notes = [note for note in result["notes"] if note["start_time"] == 8.0]
+    assert final_notes
+    assert {note["duration"] for note in final_notes} == {2.0}

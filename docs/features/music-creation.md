@@ -15,8 +15,10 @@ you do not know the indices in the current Set.
 `analyze_track_harmony` and `generate_for_tracks` read MIDI notes from the
 tracks supplied in `track_indices` or `source_track_indices`. Audio clips are
 ignored by those two tools; use `generate_chords_for_selected_audio` for a
-warped, monophonic Arrangement phrase, or use Ableton's audio-to-MIDI conversion
-first. Muted MIDI notes are ignored for MIDI key inference.
+warped, monophonic Arrangement phrase without first converting it to MIDI.
+Ableton's audio-to-MIDI conversion is only needed when you specifically want a
+note transcription for the MIDI cleanup workflow. Muted MIDI notes are ignored
+for MIDI key inference.
 
 `clip_scope` controls where the server looks:
 
@@ -191,10 +193,16 @@ position when composing. Audition and edit the result as a starting point.
 ### `generate_chords_for_selected_audio`
 
 This high-level tool reads the selected Arrangement audio clip, detects pitches
-from either the active Arrangement Loop or the whole clip, chooses a diatonic
-triad for each requested bar, and creates a populated MIDI clip. The default
-creates a new MIDI track and aligns a four-bar Arrangement clip to the analyzed
-range's start.
+directly from its local source audio, reduces confident frames to beat-aligned
+pitch-class evidence, chooses a diatonic triad for each meter-aware bar, and
+creates a populated MIDI clip. It does **not** ask Live to convert the audio to
+MIDI and does not create an intermediate MIDI transcription. The generated
+accompaniment itself is MIDI so it can be voiced with any Live instrument.
+
+The defaults analyze the entire selected Detail View clip, follow its exact
+duration, create a new MIDI track, and align the new Arrangement clip to the
+audio clip's start. In an incomplete final bar, the last chord is shortened to
+the selected audio's end.
 
 Install the optional local analysis dependencies first:
 
@@ -207,37 +215,38 @@ by that local decoder stack. WAV, FLAC, and OGG are dependable choices on
 typical installations; codec support can vary, so convert to WAV if another
 format cannot be read.
 
-### Select the source phrase
+### Select the source audio
 
-For the default `selection_mode="loop"` workflow:
+For the default `selection_mode="clip"` workflow:
 
 1. In Arrangement View, click the warped vocal or other monophonic audio clip.
    The track must be Live's selected track and that same clip must be shown in
    Detail/Clip View.
-2. Drag across the phrase to create an Arrangement time selection.
-3. Press **Cmd-L** on macOS or **Ctrl-L** on Windows. Confirm that Live's
-   Arrangement Loop is enabled and overlaps the clip.
-4. Ask:
+2. Ask naturally:
 
-   > Make a 4-bar chord progression that works with the selected part of the vocal.
+   > Make a chord progression that goes with the selected vocal clip.
+
+No Arrangement Loop is needed for the default whole-clip workflow. To analyze
+only part of the clip, drag across that phrase, press **Cmd-L** on macOS or
+**Ctrl-L** on Windows, confirm that Live's Arrangement Loop is enabled, and set
+`selection_mode="loop"`. Only the loop/clip intersection is analyzed.
 
 Live does not expose an arbitrary Arrangement time selection through this
-integration. The tool therefore treats the enabled Arrangement Loop as the
-precise selection. If the loop extends beyond the clip, only their intersection
-is analyzed. Set `selection_mode="clip"` to analyze the entire selected Detail
-View clip without requiring an active loop.
+integration. Selecting time alone is therefore insufficient for a partial
+phrase; the enabled Arrangement Loop supplies the precise range.
 
-For the strongest correspondence, make the selected phrase the same musical
-length as `bars`. The output always has the requested bar count: vocal notes
-after that output window do not affect its chord choices, while bars beyond a
-shorter selection are filled from the inferred key and progression scoring.
+With `bars=0`, bar count is inferred from the selected range and the output ends
+at exactly that range's end. With an explicit `bars` value, output uses that
+many complete bars in the Live Set's current meter: vocal evidence after the
+output window does not affect chord choices, while output bars beyond a shorter
+source range are filled from the inferred key and progression scoring.
 
 ### Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `bars` | integer | `4` | Output length from 1 through 64 bars. Bar length follows the Live Set's current time signature. |
-| `selection_mode` | string | `loop` | `loop` analyzes the Arrangement Loop/clip intersection; `clip` analyzes the whole selected Detail View Arrangement clip. |
+| `bars` | integer | `0` | `0` automatically follows the selected audio's exact duration; `1` through `64` creates that many complete bars. Bar length follows the Live Set's current time signature. |
+| `selection_mode` | string | `clip` | `clip` analyzes the whole selected Detail View Arrangement clip; `loop` analyzes its intersection with the enabled Arrangement Loop. |
 | `target_track_index` | integer | `-1` | Existing MIDI track, or `-1` to append and name a new MIDI track. |
 | `target_view` | string | `arrangement` | `arrangement` creates at the analyzed range's start; `session` uses the first empty Session slot. |
 | `seed` | integer | `0` | Deterministic tie-breaker between equally scored progressions. |
@@ -247,8 +256,8 @@ Example with explicit arguments:
 
 ```json
 {
-  "bars": 4,
-  "selection_mode": "loop",
+  "bars": 0,
+  "selection_mode": "clip",
   "target_track_index": -1,
   "target_view": "arrangement",
   "seed": 12,
@@ -257,9 +266,11 @@ Example with explicit arguments:
 ```
 
 The response is JSON containing the analyzed track, clip, source range, inferred
-major or natural-minor key and confidence, detected-note count, chosen triad
-names, zero-based scale degrees, seed, and created destination. Chord entries
-use compact lead-sheet names such as `C`, `Am`, and `Bdim`.
+major or natural-minor key and confidence, detected pitch-frame count, mean
+pitch confidence, resolved bar count, exact output length in beats, chosen
+triad names, zero-based scale degrees, seed, and created destination. It also
+reports `analysis_mode="direct_audio_pitch_class"`. Chord entries use compact
+lead-sheet names such as `C`, `Am`, and `Bdim`.
 
 ### Audio-analysis and harmony behavior
 
@@ -271,15 +282,19 @@ use compact lead-sheet names such as `C`, `Am`, and `Bdim`.
   least two warp markers. The tool maps Arrangement beats through those markers
   to read only the selected source-file range. It applies the clip's coarse and
   fine transposition before harmony analysis.
-- Pitch detection uses pYIN from C2 through C7. Frames below
-  `minimum_pitch_confidence` and unvoiced frames are discarded; adjacent frames
-  of the same rounded MIDI pitch are merged. The tool fails rather than creating
-  chords when no reliable notes remain.
+- Pitch detection downmixes the selected source range to mono at 22.05 kHz and
+  uses pYIN from A1 through C7. Frames below `minimum_pitch_confidence` and
+  unvoiced frames are discarded. Each accepted frequency is rounded directly
+  to an octave-independent pitch class; no MIDI-note event representation is
+  created. The tool fails rather than creating chords when no reliable frames
+  remain.
 - The inferred key uses the same 24-candidate major/natural-minor analyzer as
   MIDI generation. For each bar, chord scoring favors sustained vocal notes and
-  notes beginning on the bar, then considers functional transitions and smooth
-  triad voice leading. Chords use MIDI pitches 48 through 67 (shown as C2
-  through G3 in Ableton) at velocity 76, one full-bar triad per bar.
+  then considers functional transitions and smooth triad voice leading. Chords
+  use MIDI pitches 48 through 67 (shown as C2 through G3 in Ableton) at velocity
+  76, one triad per bar. The last triad is trimmed when `bars=0` ends within a
+  bar.
+- A request is rejected if its warp-mapped source range exceeds 300 seconds.
 - The result is an algorithmic starting point, not semantic lyric analysis,
   source separation, polyphonic transcription, or chord recognition.
 
@@ -287,9 +302,10 @@ use compact lead-sheet names such as `C`, `Am`, and `Bdim`.
 
 With the defaults, the new track and clip are named
 `AI <key> Vocal Chords`, use the organizer's music color, and start at the
-selected range's Arrangement beat. No instrument is loaded. In Session View,
-the tool creates the clip in the first empty slot and does not preserve the
-Arrangement start position.
+selected clip's Arrangement beat. Their length matches the clip rather than a
+fixed bar count. No instrument is loaded. In Session View, the tool creates the
+clip in the first empty slot and does not preserve the Arrangement start
+position.
 
 For an existing target, the Remote Script requires an unfrozen MIDI track. It
 refuses an Arrangement range that overlaps an existing clip and refuses a

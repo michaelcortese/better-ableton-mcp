@@ -100,35 +100,36 @@ prepare the selection in Live:
 
 1. Click the warped, monophonic vocal clip in Arrangement View so it appears in
    Clip View.
-2. Select the phrase and press **Cmd-L** on macOS or **Ctrl-L** on Windows to
-   set and enable Live's Arrangement Loop.
-3. Ask:
+2. Ask:
 
 ```text
-Make a 4-bar chord progression that works with the selected part of the vocal.
-Create it on a new MIDI track in Arrangement View at the loop start. Use seed
-12, do not overlap existing clips, and report the analyzed range, inferred key,
-key confidence, detected-note count, chosen chords, and destination.
+Make a chord progression that goes with the selected vocal clip. Create it on a
+new MIDI track in Arrangement View at the vocal clip's start. Use seed 12, do
+not overlap existing clips, and report the analyzed range, inferred key, key
+confidence, detected pitch-frame count, chosen chords, and destination.
 ```
 
 This routes to `generate_chords_for_selected_audio` with its defaults except
-for `seed=12`. It analyzes only the overlap between the loop and selected clip,
-then creates one full-bar triad per bar. Keep the loop close to four bars for
-the best correspondence. No instrument is loaded on a new track.
+for `seed=12`. The defaults (`selection_mode="clip"`, `bars=0`) analyze the
+entire selected clip directly from audio, then create a MIDI triad for each bar
+and trim the last chord to the clip's exact end. No intermediate MIDI
+transcription is created, and no instrument is loaded on a new track.
 
-To analyze the whole selected Arrangement clip without an active loop:
+To analyze only a phrase, select it and press **Cmd-L** on macOS or **Ctrl-L**
+on Windows to set and enable Live's Arrangement Loop, then ask:
 
 ```text
-Generate 8 bars of chords for the entire audio clip currently shown in Clip
-View. Use selection_mode="clip", put the result in the first empty Session slot
-on MIDI track 9, and use minimum_pitch_confidence=0.55.
+Generate chords for the looped phrase of the audio clip currently shown in Clip
+View. Use selection_mode="loop" and bars=0, put the result in the first empty
+Session slot on MIDI track 9, and use minimum_pitch_confidence=0.55.
 ```
 
 The audio must have Warp enabled, use a mode other than Re-Pitch, contain at
 least two warp markers, and be monophonic enough for pYIN pitch detection. The
 source file must be readable from the MCP server's machine. Analysis is local;
-the audio is not uploaded. The tool refuses occupied Arrangement ranges and
-rolls back a partial generated clip or newly created track when possible.
+the audio is not uploaded, and each request is limited to 300 seconds of mapped
+source audio. The tool refuses occupied Arrangement ranges and rolls back a
+partial generated clip or newly created track when possible.
 
 ## Audition repeatable variations
 

@@ -1,6 +1,7 @@
 import json
 
 from better_ableton_mcp import server
+from better_ableton_mcp.audio_analysis import AudioHarmonicAnalysis, PitchClassObservation
 
 
 class FakeAbleton:
@@ -32,23 +33,23 @@ class FakeAbleton:
 
 def test_selected_audio_tool_analyzes_then_creates_aligned_arrangement_clip(monkeypatch):
     ableton = FakeAbleton()
-    context = {
-        "tracks": [
-            {
-                "clips": [
-                    {
-                        "notes": [
-                            {"pitch": 60, "start_time": 0.0, "duration": 4.0},
-                            {"pitch": 64, "start_time": 4.0, "duration": 4.0},
-                            {"pitch": 67, "start_time": 8.0, "duration": 4.0},
-                            {"pitch": 60, "start_time": 12.0, "duration": 4.0},
-                        ]
-                    }
-                ]
-            }
-        ],
-        "note_count": 4,
-    }
+    observations = tuple(
+        PitchClassObservation(bar * 4.0, 4.0, pitch_class, 0.9)
+        for bar, pitch_class in enumerate((0, 4, 7, 0))
+    )
+    weights = [0.0] * 12
+    for observation in observations:
+        weights[observation.pitch_class] += observation.duration * observation.confidence
+    context = AudioHarmonicAnalysis(
+        track_index=3,
+        track_name="Lead Vocal",
+        clip_index=1,
+        clip_name="Verse",
+        selection_length_beats=16.0,
+        observations=observations,
+        pitch_class_weights=tuple(weights),
+        mean_confidence=0.9,
+    )
     monkeypatch.setattr(server, "get_ableton_connection", lambda: ableton)
     monkeypatch.setattr(server, "analyze_selected_audio", lambda *_args, **_kwargs: context)
 
@@ -58,9 +59,12 @@ def test_selected_audio_tool_analyzes_then_creates_aligned_arrangement_clip(monk
         "get_selected_audio_context",
         "create_generated_midi_clip",
     ]
+    assert ableton.commands[0][1]["selection_mode"] == "clip"
     create_params = ableton.commands[1][1]
     assert create_params["destination_time"] == 32.0
     assert create_params["length"] == 16.0
     assert len(create_params["notes"]) == 12
     assert response["status"] == "created"
     assert response["selection"]["clip_name"] == "Verse"
+    assert response["analysis_mode"] == "direct_audio_pitch_class"
+    assert response["bars"] == 4
