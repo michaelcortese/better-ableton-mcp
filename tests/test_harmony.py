@@ -1,4 +1,4 @@
-from better_ableton_mcp.harmony import generate_accompaniment, infer_key
+from better_ableton_mcp.harmony import generate_accompaniment, generate_vocal_chords, infer_key
 
 
 def context(notes):
@@ -32,3 +32,26 @@ def test_chords_fill_requested_length():
     result = generate_accompaniment(source, "chords", 8)
     assert len(result["notes"]) == 24
     assert max(note["start_time"] for note in result["notes"]) == 28.0
+
+
+def test_vocal_chords_favor_sustained_vocal_pitch_and_are_repeatable():
+    source = context(
+        [
+            {"pitch": 60, "duration": 4, "start_time": 0},
+            {"pitch": 64, "duration": 4, "start_time": 4},
+            {"pitch": 67, "duration": 4, "start_time": 8},
+            {"pitch": 60, "duration": 4, "start_time": 12},
+        ]
+    )
+
+    first = generate_vocal_chords(source, 4, seed=9)
+    second = generate_vocal_chords(source, 4, seed=9)
+
+    assert first == second
+    for bar, vocal_pitch in enumerate((60, 64, 67, 60)):
+        chord_pitch_classes = {
+            note["pitch"] % 12
+            for note in first["notes"]
+            if note["start_time"] == float(bar * 4)
+        }
+        assert vocal_pitch % 12 in chord_pitch_classes

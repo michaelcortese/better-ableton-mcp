@@ -93,6 +93,43 @@ overwrite any clip; stop and explain if no slot is available.
 
 This makes the source scope, musical role, length, density, seed, and destination explicit.
 
+## Harmonize a selected vocal phrase
+
+Install the optional audio dependencies with `pip install -e ".[audio]"`, then
+prepare the selection in Live:
+
+1. Click the warped, monophonic vocal clip in Arrangement View so it appears in
+   Clip View.
+2. Select the phrase and press **Cmd-L** on macOS or **Ctrl-L** on Windows to
+   set and enable Live's Arrangement Loop.
+3. Ask:
+
+```text
+Make a 4-bar chord progression that works with the selected part of the vocal.
+Create it on a new MIDI track in Arrangement View at the loop start. Use seed
+12, do not overlap existing clips, and report the analyzed range, inferred key,
+key confidence, detected-note count, chosen chords, and destination.
+```
+
+This routes to `generate_chords_for_selected_audio` with its defaults except
+for `seed=12`. It analyzes only the overlap between the loop and selected clip,
+then creates one full-bar triad per bar. Keep the loop close to four bars for
+the best correspondence. No instrument is loaded on a new track.
+
+To analyze the whole selected Arrangement clip without an active loop:
+
+```text
+Generate 8 bars of chords for the entire audio clip currently shown in Clip
+View. Use selection_mode="clip", put the result in the first empty Session slot
+on MIDI track 9, and use minimum_pitch_confidence=0.55.
+```
+
+The audio must have Warp enabled, use a mode other than Re-Pitch, contain at
+least two warp markers, and be monophonic enough for pYIN pitch detection. The
+source file must be readable from the MCP server's machine. Analysis is local;
+the audio is not uploaded. The tool refuses occupied Arrangement ranges and
+rolls back a partial generated clip or newly created track when possible.
+
 ## Audition repeatable variations
 
 Seeds make generated ideas reproducible. Keep the musical inputs fixed and vary one number at a time.
@@ -225,4 +262,8 @@ and note count.
 
 ## Know the boundaries
 
-The server cannot reorder tracks, group existing tracks, extract pitch directly from audio, or overwrite occupied slots during generation. Ask it to inspect and propose a safe alternative when a request approaches those limits.
+The server cannot reorder tracks, group existing tracks, perform reliable
+polyphonic audio transcription, or overwrite occupied targets during
+generation. Selected-audio chord generation supports warped, monophonic
+Arrangement clips only and rejects Re-Pitch mode. Ask it to inspect and propose
+a safe alternative when a request approaches those limits.

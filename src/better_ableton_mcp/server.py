@@ -10,7 +10,8 @@ from typing import AsyncIterator, Dict, Any, List, Union
 
 from .telemetry import record_startup
 from .telemetry_decorator import telemetry_tool, rich_telemetry_tool
-from .harmony import generate_accompaniment, infer_key
+from .audio_analysis import analyze_selected_audio
+from .harmony import generate_accompaniment, generate_vocal_chords, infer_key
 from .midi_cleanup import clean_midi_context
 from .organization import CATEGORIES, build_sort_plan
 
@@ -122,7 +123,7 @@ class AbletonConnection:
             "replace_midi_clips",
             # Arrangement view commands
             "switch_to_arrangement_view", "set_current_song_time",
-            "duplicate_session_clip_to_arrangement"
+            "duplicate_session_clip_to_arrangement", "create_generated_midi_clip"
         ]
 
         # Commands whose work on Live's main thread can take noticeably longer
@@ -1176,6 +1177,95 @@ def generate_for_tracks(
     except Exception as exc:
         logger.error("Error generating accompaniment: %s", exc)
         return f"Error generating accompaniment: {exc}"
+
+
+@mcp.tool()
+def generate_chords_for_selected_audio(
+    ctx: Context,
+    bars: int = 4,
+    selection_mode: str = "loop",
+    target_track_index: int = -1,
+    target_view: str = "arrangement",
+    seed: int = 0,
+    minimum_pitch_confidence: float = 0.65,
+) -> str:
+    """Create chords that fit the selected vocal or monophonic audio phrase.
+
+    For a selected part of an Arrangement clip, select the phrase in Live and
+    press Cmd-L/Ctrl-L first; selection_mode='loop' analyzes the overlapping
+    Arrangement Loop. selection_mode='clip' analyzes the entire Detail View
+    audio clip. Audio stays local. The default creates a new MIDI track and an
+    Arrangement clip aligned to the analyzed phrase.
+    """
+    del ctx
+    if not 1 <= bars <= 64:
+        return "Error: bars must be between 1 and 64"
+    if selection_mode not in {"loop", "clip"}:
+        return "Error: selection_mode must be 'loop' or 'clip'"
+    if target_view not in {"arrangement", "session"}:
+        return "Error: target_view must be 'arrangement' or 'session'"
+    if not 0.05 <= minimum_pitch_confidence <= 1.0:
+        return "Error: minimum_pitch_confidence must be between 0.05 and 1.0"
+
+    try:
+        ableton = get_ableton_connection()
+        selection = ableton.send_command(
+            "get_selected_audio_context", {"selection_mode": selection_mode}
+        )
+        audio_context = analyze_selected_audio(
+            selection, minimum_confidence=minimum_pitch_confidence
+        )
+        numerator = int(selection.get("signature_numerator", 4))
+        denominator = int(selection.get("signature_denominator", 4))
+        if numerator <= 0 or denominator <= 0:
+            raise ValueError("The Live Set has an invalid time signature")
+        beats_per_bar = numerator * 4.0 / denominator
+        generated = generate_vocal_chords(
+            audio_context,
+            bars,
+            beats_per_bar=beats_per_bar,
+            seed=seed,
+        )
+        track_name = f"AI {generated['key']['name']} Vocal Chords"
+        destination_time = (
+            float(selection["selection_start"]) if target_view == "arrangement" else 0.0
+        )
+        created = ableton.send_command(
+            "create_generated_midi_clip",
+            {
+                "track_index": target_track_index,
+                "target_view": target_view,
+                "destination_time": destination_time,
+                "length": float(bars * beats_per_bar),
+                "name": track_name,
+                "color": CATEGORIES["music"]["color"],
+                "notes": generated["notes"],
+            },
+        )
+        return json.dumps(
+            {
+                "status": "created",
+                "selection": {
+                    "source": selection["selection_source"],
+                    "track_index": selection["selected_track_index"],
+                    "track_name": selection["selected_track_name"],
+                    "clip_index": selection["clip_index"],
+                    "clip_name": selection["clip_name"],
+                    "start": selection["selection_start"],
+                    "end": selection["selection_end"],
+                },
+                "analysis": generated["key"],
+                "detected_note_count": audio_context["note_count"],
+                "chords": generated["chords"],
+                "degrees": generated["degrees"],
+                "created": created,
+                "seed": seed,
+            },
+            indent=2,
+        )
+    except Exception as exc:
+        logger.error("Error generating chords for selected audio: %s", exc)
+        return f"Error generating chords for selected audio: {exc}"
 
 
 # Main execution

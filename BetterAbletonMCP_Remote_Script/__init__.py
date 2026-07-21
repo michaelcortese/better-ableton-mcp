@@ -19,6 +19,37 @@ except ImportError:
 DEFAULT_PORT = 9877
 HOST = "0.0.0.0"
 
+
+def _normalize_midi_note(note):
+    """Convert Live MIDI note values to the socket protocol representation."""
+    if isinstance(note, dict):
+        pitch = note.get("pitch", 60)
+        start_time = note.get("start_time", 0.0)
+        duration = note.get("duration", 0.25)
+        velocity = note.get("velocity", 100.0)
+        mute = note.get("mute", False)
+    elif hasattr(note, "pitch"):
+        pitch = getattr(note, "pitch", 60)
+        start_time = getattr(note, "start_time", 0.0)
+        duration = getattr(note, "duration", 0.25)
+        velocity = getattr(note, "velocity", 100.0)
+        mute = getattr(note, "mute", False)
+    else:
+        values = list(note)
+        pitch = values[0] if len(values) > 0 else 60
+        start_time = values[1] if len(values) > 1 else 0.0
+        duration = values[2] if len(values) > 2 else 0.25
+        velocity = values[3] if len(values) > 3 else 100.0
+        mute = values[4] if len(values) > 4 else False
+
+    return {
+        "pitch": int(pitch),
+        "start_time": float(start_time),
+        "duration": float(duration),
+        "velocity": float(velocity),
+        "mute": bool(mute)
+    }
+
 def create_instance(c_instance):
     """Create and return the Better Ableton MCP script instance."""
     return BetterAbletonMCP(c_instance)
@@ -233,6 +264,9 @@ class BetterAbletonMCP(ControlSurface):
                     params.get("track_indices", []),
                     params.get("clip_scope", "both"),
                     params.get("max_notes", 4096))
+            elif command_type == "get_selected_audio_context":
+                response["result"] = self._get_selected_audio_context(
+                    params.get("selection_mode", "loop"))
             # Commands that modify Live's state should be scheduled on the main thread
             elif command_type in ["create_midi_track", "create_audio_track", "create_return_track", "set_track_name",
                                  "create_clip", "create_audio_clip", "add_notes_to_clip", "set_clip_name",
@@ -241,7 +275,8 @@ class BetterAbletonMCP(ControlSurface):
                                  "apply_organization_plan", "replace_midi_clips",
                                  # Arrangement view – must run on the main thread
                                  "switch_to_arrangement_view", "set_current_song_time",
-                                 "duplicate_session_clip_to_arrangement"]:
+                                 "duplicate_session_clip_to_arrangement",
+                                 "create_generated_midi_clip"]:
                 # Use a thread-safe approach with a response queue
                 response_queue = queue.Queue()
                 
@@ -320,6 +355,8 @@ class BetterAbletonMCP(ControlSurface):
                             destination_time = params.get("destination_time", 0.0)
                             result = self._duplicate_session_clip_to_arrangement(
                                 track_index, clip_index, destination_time)
+                        elif command_type == "create_generated_midi_clip":
+                            result = self._create_generated_midi_clip(params)
 
                         # Put the result in the queue
                         response_queue.put({"status": "success", "result": result})
@@ -543,20 +580,7 @@ class BetterAbletonMCP(ControlSurface):
 
         notes = []
         for note in list(raw_notes)[:remaining]:
-            if isinstance(note, dict):
-                notes.append({
-                    "pitch": int(note.get("pitch", 60)),
-                    "start_time": float(note.get("start_time", 0.0)),
-                    "duration": float(note.get("duration", 0.25)),
-                    "velocity": float(note.get("velocity", 100.0)),
-                    "mute": bool(note.get("mute", False))
-                })
-            else:
-                notes.append({
-                    "pitch": int(note[0]), "start_time": float(note[1]),
-                    "duration": float(note[2]), "velocity": float(note[3]),
-                    "mute": bool(note[4]) if len(note) > 4 else False
-                })
+            notes.append(_normalize_midi_note(note))
         return notes
 
     def _get_midi_context(self, track_indices, clip_scope, max_notes):
@@ -614,6 +638,88 @@ class BetterAbletonMCP(ControlSurface):
             if note_count >= max_notes:
                 break
         return {"tracks": result_tracks, "note_count": note_count, "truncated": note_count >= max_notes}
+
+    def _get_selected_audio_context(self, selection_mode):
+        """Describe the selected Arrangement audio clip and requested analysis range."""
+        if selection_mode not in ("loop", "clip"):
+            raise ValueError("selection_mode must be 'loop' or 'clip'")
+        selected_track = getattr(self._song.view, "selected_track", None)
+        detail_clip = getattr(self._song.view, "detail_clip", None)
+        if selected_track is None:
+            raise ValueError("Select the vocal track in Arrangement View")
+        if detail_clip is None or not bool(getattr(detail_clip, "is_audio_clip", False)):
+            raise ValueError("Select an Arrangement audio clip and show it in Clip View")
+
+        track_index = -1
+        clip_index = -1
+        for candidate_track_index, track in enumerate(self._song.tracks):
+            if track == selected_track:
+                track_index = candidate_track_index
+            for candidate_clip_index, clip in enumerate(getattr(track, "arrangement_clips", [])):
+                if clip == detail_clip:
+                    if track != selected_track:
+                        raise ValueError("The Detail View clip is not on the selected track")
+                    track_index = candidate_track_index
+                    clip_index = candidate_clip_index
+        if track_index < 0 or clip_index < 0:
+            raise ValueError("The selected audio clip must be in Arrangement View")
+        if selection_mode == "loop" and not bool(getattr(self._song, "loop", False)):
+            raise ValueError(
+                "Arrangement Loop is off. Select the vocal phrase, press Cmd-L/Ctrl-L, and retry"
+            )
+
+        clip_start = float(detail_clip.start_time)
+        clip_end = float(detail_clip.end_time)
+        if selection_mode == "loop":
+            loop_start = float(self._song.loop_start)
+            loop_end = loop_start + float(self._song.loop_length)
+            selection_start = max(clip_start, loop_start)
+            selection_end = min(clip_end, loop_end)
+            if selection_end <= selection_start:
+                raise ValueError("The Arrangement Loop does not overlap the selected audio clip")
+            selection_source = "arrangement_loop"
+        else:
+            selection_start = clip_start
+            selection_end = clip_end
+            selection_source = "detail_clip"
+
+        warp_markers = []
+        for marker in list(getattr(detail_clip, "warp_markers", [])):
+            if isinstance(marker, dict):
+                sample_time = marker.get("sample_time", 0.0)
+                beat_time = marker.get("beat_time", 0.0)
+            elif hasattr(marker, "sample_time"):
+                sample_time = marker.sample_time
+                beat_time = marker.beat_time
+            else:
+                sample_time = marker[0]
+                beat_time = marker[1]
+            warp_markers.append({
+                "sample_time": float(sample_time),
+                "beat_time": float(beat_time)
+            })
+
+        return {
+            "selected_track_index": track_index,
+            "selected_track_name": getattr(selected_track, "name", "Selected audio"),
+            "clip_index": clip_index,
+            "clip_name": getattr(detail_clip, "name", "Selected audio"),
+            "file_path": getattr(detail_clip, "file_path", ""),
+            "clip_start": clip_start,
+            "clip_end": clip_end,
+            "selection_start": selection_start,
+            "selection_end": selection_end,
+            "selection_source": selection_source,
+            "warping": bool(getattr(detail_clip, "warping", False)),
+            "warp_mode": int(getattr(detail_clip, "warp_mode", -1)),
+            "warp_markers": warp_markers,
+            "start_marker": float(getattr(detail_clip, "start_marker", 0.0)),
+            "pitch_coarse": float(getattr(detail_clip, "pitch_coarse", 0.0)),
+            "pitch_fine": float(getattr(detail_clip, "pitch_fine", 0.0)),
+            "tempo": float(getattr(self._song, "tempo", 120.0)),
+            "signature_numerator": int(getattr(self._song, "signature_numerator", 4)),
+            "signature_denominator": int(getattr(self._song, "signature_denominator", 4))
+        }
 
     def _apply_organization_plan(self, operations):
         """Rename/recolor tracks and clips in a single Ableton undo step."""
@@ -1086,6 +1192,155 @@ class BetterAbletonMCP(ControlSurface):
         except Exception as e:
             self.log_message("Error getting arrangement clips: " + str(e))
             raise
+
+    def _create_generated_midi_clip(self, params):
+        """Create a fully populated generated MIDI clip as one undoable operation."""
+        track_index = int(params.get("track_index", -1))
+        target_view = params.get("target_view", "arrangement")
+        destination_time = float(params.get("destination_time", 0.0))
+        length = float(params.get("length", 16.0))
+        name = str(params.get("name", "Generated Chords"))
+        color = int(params.get("color", 0))
+        notes = params.get("notes", [])
+        if target_view not in ("arrangement", "session"):
+            raise ValueError("target_view must be 'arrangement' or 'session'")
+        if length <= 0.0 or destination_time < 0.0:
+            raise ValueError("Clip length must be positive and destination time cannot be negative")
+        if not notes:
+            raise ValueError("Generated clip must contain at least one MIDI note")
+        for note in notes:
+            pitch = int(note.get("pitch", -1))
+            start_time = float(note.get("start_time", -1.0))
+            duration = float(note.get("duration", 0.0))
+            if pitch < 0 or pitch > 127 or start_time < 0.0 or duration <= 0.0:
+                raise ValueError("Generated MIDI note is invalid")
+            if start_time + duration > length + 1e-6:
+                raise ValueError("Generated MIDI note extends beyond the clip length")
+
+        create_track = track_index == -1
+        if not create_track:
+            if track_index < 0 or track_index >= len(self._song.tracks):
+                raise IndexError("Target track index out of range")
+            track = self._song.tracks[track_index]
+            if not bool(getattr(track, "has_midi_input", False)):
+                raise ValueError("Target track is not a MIDI track")
+            if bool(getattr(track, "is_frozen", False)):
+                raise ValueError("Target track is frozen")
+            if target_view == "arrangement":
+                destination_end = destination_time + length
+                for clip in getattr(track, "arrangement_clips", []):
+                    if float(clip.start_time) < destination_end and float(clip.end_time) > destination_time:
+                        raise ValueError("Target range overlaps an existing Arrangement clip")
+            elif not any(not slot.has_clip for slot in track.clip_slots):
+                raise ValueError("Target track has no empty Session slots")
+
+        began_undo = False
+        created_track_index = None
+        created_arrangement_clip = None
+        created_session_slot = None
+        try:
+            if hasattr(self._song, "begin_undo_step"):
+                self._song.begin_undo_step()
+                began_undo = True
+            if create_track:
+                self._song.create_midi_track(-1)
+                track_index = len(self._song.tracks) - 1
+                created_track_index = track_index
+            track = self._song.tracks[track_index]
+            if create_track:
+                track.name = name
+                track.color = color
+
+            if target_view == "arrangement":
+                if hasattr(track, "create_midi_clip"):
+                    clip = track.create_midi_clip(destination_time, length)
+                    if clip is None:
+                        matches = [
+                            candidate for candidate in getattr(track, "arrangement_clips", [])
+                            if abs(float(candidate.start_time) - destination_time) < 1e-6
+                            and abs(float(candidate.end_time) - destination_time - length) < 1e-6
+                        ]
+                        if not matches:
+                            raise RuntimeError("Live created no discoverable Arrangement MIDI clip")
+                        clip = matches[-1]
+                    created_arrangement_clip = clip
+                    clip.name = name
+                    clip.color = color
+                    self._replace_clip_notes(clip, notes)
+                    clip_index = list(getattr(track, "arrangement_clips", [])).index(clip)
+                else:
+                    empty_slots = [
+                        index for index, slot in enumerate(track.clip_slots) if not slot.has_clip
+                    ]
+                    if not empty_slots:
+                        raise RuntimeError(
+                            "This Live version needs an empty Session slot for Arrangement generation"
+                        )
+                    clip_index = empty_slots[0]
+                    slot = track.clip_slots[clip_index]
+                    created_session_slot = slot
+                    slot.create_clip(length)
+                    slot.clip.name = name
+                    slot.clip.color = color
+                    self._replace_clip_notes(slot.clip, notes)
+                    track.duplicate_clip_to_arrangement(slot.clip, destination_time)
+                    arrangement = list(getattr(track, "arrangement_clips", []))
+                    if arrangement:
+                        created_arrangement_clip = arrangement[-1]
+                    if hasattr(slot, "delete_clip"):
+                        slot.delete_clip()
+                        created_session_slot = None
+                    clip_index = max(0, len(arrangement) - 1)
+            else:
+                empty_slots = [
+                    index for index, slot in enumerate(track.clip_slots) if not slot.has_clip
+                ]
+                if not empty_slots:
+                    raise RuntimeError("Target track has no empty Session slots")
+                clip_index = empty_slots[0]
+                slot = track.clip_slots[clip_index]
+                created_session_slot = slot
+                slot.create_clip(length)
+                slot.clip.name = name
+                slot.clip.color = color
+                self._replace_clip_notes(slot.clip, notes)
+
+            return {
+                "track_index": track_index,
+                "track_name": track.name,
+                "view": target_view,
+                "clip_index": clip_index,
+                "clip_name": name,
+                "destination_time": destination_time,
+                "length": length,
+                "note_count": len(notes),
+                "created_track": create_track
+            }
+        except Exception:
+            if created_track_index is not None:
+                try:
+                    self._song.delete_track(created_track_index)
+                except Exception as rollback_error:
+                    self.log_message("Generated-track rollback failed: " + str(rollback_error))
+            else:
+                if created_arrangement_clip is not None and hasattr(track, "delete_clip"):
+                    try:
+                        track.delete_clip(created_arrangement_clip)
+                    except Exception as rollback_error:
+                        self.log_message("Generated-clip rollback failed: " + str(rollback_error))
+                if (
+                    created_session_slot is not None
+                    and bool(getattr(created_session_slot, "has_clip", False))
+                    and hasattr(created_session_slot, "delete_clip")
+                ):
+                    try:
+                        created_session_slot.delete_clip()
+                    except Exception as rollback_error:
+                        self.log_message("Generated-slot rollback failed: " + str(rollback_error))
+            raise
+        finally:
+            if began_undo and hasattr(self._song, "end_undo_step"):
+                self._song.end_undo_step()
 
     def _duplicate_session_clip_to_arrangement(self, track_index, clip_index, destination_time):
         """Copy a Session-view clip into the Arrangement timeline.

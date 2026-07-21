@@ -76,6 +76,125 @@ def generate_chords(key: dict[str, Any], bars: int, beats_per_bar: int = 4) -> l
     return notes
 
 
+def _diatonic_triad(root: int, mode: str, degree: int) -> tuple[int, int, int]:
+    scale = SCALES[mode]
+    return tuple((root + scale[index % 7]) % 12 for index in (degree, degree + 2, degree + 4))
+
+
+def _voice_triad(pitch_classes: tuple[int, int, int], previous: list[int] | None) -> list[int]:
+    candidates = []
+    for inversion in range(3):
+        ordered = pitch_classes[inversion:] + pitch_classes[:inversion]
+        pitches = []
+        for pitch_class in ordered:
+            pitch = 48 + pitch_class
+            while pitches and pitch <= pitches[-1]:
+                pitch += 12
+            while pitch > 67:
+                pitch -= 12
+            pitches.append(pitch)
+        pitches.sort()
+        movement = 0 if previous is None else sum(abs(a - b) for a, b in zip(pitches, previous))
+        candidates.append((movement, pitches))
+    return min(candidates, key=lambda item: (item[0], item[1]))[1]
+
+
+def _triad_name(pitch_classes: tuple[int, int, int]) -> str:
+    root, third, fifth = pitch_classes
+    intervals = ((third - root) % 12, (fifth - root) % 12)
+    suffix = {(4, 7): "", (3, 7): "m", (3, 6): "dim"}.get(intervals, "")
+    return NOTE_NAMES[root] + suffix
+
+
+def generate_vocal_chords(
+    context: dict[str, Any],
+    bars: int,
+    *,
+    beats_per_bar: float = 4.0,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Choose diatonic chords by vocal-note fit, progression flow, and voice leading."""
+    key = infer_key(context)
+    notes = _flatten_notes(context)
+    root = int(key["root"])
+    mode = str(key["mode"])
+    rng = random.Random(seed)
+    transition_bonus = {
+        (0, 3): 0.6,
+        (0, 4): 0.8,
+        (0, 5): 0.5,
+        (1, 4): 0.6,
+        (3, 0): 0.6,
+        (3, 4): 0.7,
+        (4, 0): 1.0,
+        (4, 5): 0.4,
+        (5, 3): 0.6,
+    }
+
+    vocal_by_bar = []
+    for bar in range(bars):
+        bar_start = bar * beats_per_bar
+        bar_end = bar_start + beats_per_bar
+        weights: Counter[int] = Counter()
+        for note in notes:
+            note_start = float(note.get("start_time", 0.0))
+            note_end = note_start + float(note.get("duration", 0.25))
+            overlap = max(0.0, min(note_end, bar_end) - max(note_start, bar_start))
+            if overlap:
+                onset_bonus = 1.25 if abs(note_start - bar_start) < 0.25 else 1.0
+                weights[int(note["pitch"]) % 12] += overlap * onset_bonus
+        vocal_by_bar.append(weights)
+
+    paths = []
+    for degree in range(7):
+        chord = set(_diatonic_triad(root, mode, degree))
+        fit = sum(weight * (1.5 if pitch_class in chord else -0.25) for pitch_class, weight in vocal_by_bar[0].items())
+        tonic_bias = 0.35 if degree == 0 else 0.0
+        paths.append((fit + tonic_bias + rng.random() * 1e-7, [degree]))
+    for bar in range(1, bars):
+        next_paths = []
+        for degree in range(7):
+            chord = set(_diatonic_triad(root, mode, degree))
+            fit = sum(weight * (1.5 if pitch_class in chord else -0.25) for pitch_class, weight in vocal_by_bar[bar].items())
+            for score, path in paths:
+                transition = transition_bonus.get((path[-1], degree), 0.0)
+                repeat_penalty = -0.25 if path[-1] == degree else 0.0
+                next_paths.append((score + fit + transition + repeat_penalty, path + [degree]))
+        best_by_degree = {}
+        for score, path in next_paths:
+            degree = path[-1]
+            if degree not in best_by_degree or score > best_by_degree[degree][0]:
+                best_by_degree[degree] = (score, path)
+        paths = list(best_by_degree.values())
+    _, degrees = max(paths, key=lambda item: item[0])
+
+    generated = []
+    chord_names = []
+    previous_voicing = None
+    for bar, degree in enumerate(degrees):
+        pitch_classes = _diatonic_triad(root, mode, degree)
+        voicing = _voice_triad(pitch_classes, previous_voicing)
+        previous_voicing = voicing
+        chord_names.append(_triad_name(pitch_classes))
+        for pitch in voicing:
+            generated.append(
+                {
+                    "pitch": pitch,
+                    "start_time": round(bar * beats_per_bar, 6),
+                    "duration": round(beats_per_bar, 6),
+                    "velocity": 76,
+                }
+            )
+    return {
+        "key": key,
+        "kind": "chords",
+        "bars": bars,
+        "notes": generated,
+        "degrees": degrees,
+        "chords": chord_names,
+    }
+
+
 def generate_melody(
     key: dict[str, Any],
     bars: int,
@@ -123,4 +242,3 @@ def generate_accompaniment(
     else:
         raise ValueError("kind must be 'melody' or 'chords'")
     return {"key": key, "kind": kind, "bars": bars, "notes": notes}
-

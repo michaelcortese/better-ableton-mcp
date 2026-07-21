@@ -32,6 +32,28 @@ From the repository root:
     pip install -e .
     ```
 
+### Optional: selected-audio chord generation
+
+The `generate_chords_for_selected_audio` tool uses local pitch-analysis
+libraries that are not installed by the base package. Install the `audio`
+extra if you want to turn a selected vocal or other monophonic audio phrase
+into a chord progression:
+
+=== "Windows PowerShell"
+
+    ```powershell
+    pip install -e ".[audio]"
+    ```
+
+=== "macOS / Linux"
+
+    ```bash
+    pip install -e ".[audio]"
+    ```
+
+This installs `librosa` and `soundfile`. Audio analysis happens in the MCP
+server process; it does not upload the audio to a hosted analysis service.
+
 ## 3. Add it to an MCP client
 
 Use absolute paths. A typical configuration is:
@@ -60,6 +82,18 @@ Get the current Ableton session information.
 
 Track and clip indices are zero-based at the protocol level. Ask for session information first whenever the intended track or slot is ambiguous.
 
+To verify optional audio analysis, click a warped monophonic audio clip in
+Arrangement View, select a short phrase, press **Cmd-L** on macOS or
+**Ctrl-L** on Windows, and ask:
+
+```text
+Make a 4-bar chord progression that works with the selected part of the vocal.
+```
+
+The selected track and the clip shown in Detail/Clip View must refer to the
+same Arrangement audio clip. The Arrangement Loop must be enabled and overlap
+that clip.
+
 ## Connection settings
 
 The Remote Script listens on TCP port `9877` by default. The MCP server connects to `localhost`. Override the client side when needed:
@@ -74,4 +108,19 @@ The Remote Script listens on TCP port `9877` by default. The MCP server connects
 - **Could not connect:** Confirm Live is running and the Control Surface is selected, then restart the MCP client.
 - **Browser unavailable:** Wait for Live to finish loading its Browser and retry.
 - **Audio clip import fails:** `create_audio_clip` requires Live 12.0.5+, an audio track, an empty Session slot, and an absolute supported-audio path.
+- **Harmony analysis or generation reports `MidiNote` is not subscriptable:** Replace the installed `BetterAbletonMCP_Remote_Script` folder with the current repository version and restart Live. Current releases normalize Live 11/12 MIDI-note objects and support Arrangement-only MIDI sources.
+- **Audio-analysis dependencies are missing:** Activate the same virtual environment used by the MCP client, run `pip install -e ".[audio]"`, and restart the client.
+- **Select an Arrangement audio clip:** Click the clip and make sure it is visible in Clip View. Session audio clips are not accepted by `generate_chords_for_selected_audio`.
+- **Arrangement Loop is off or does not overlap:** Select the phrase, press **Cmd-L**/**Ctrl-L**, and confirm Live's Loop switch is enabled.
+- **Warp or Re-Pitch error:** Enable Warp and choose a mode other than Re-Pitch. The analyzer requires at least two warp markers to map source-audio time to Arrangement beats.
+- **Audio file unavailable or unreadable:** Ableton and the MCP server must expose the clip's source path through the same filesystem. WAV, FLAC, and OGG are dependable choices on typical installs; exact codec support comes from the installed `librosa`/`soundfile` stack. Convert to WAV if a compressed format fails.
+- **No reliable vocal pitches:** Choose a clearer monophonic phrase or lower `minimum_pitch_confidence` from its default of `0.65`. Polyphonic vocals, dense backing tracks, reverb, and heavy noise can confuse the pitch detector.
 - **Wrong track changed:** Inspect the session first; MCP tool indices start at zero.
+
+## Ableton version notes
+
+The project supports Ableton Live 11 and 12. Selected-audio analysis uses the
+Arrangement clip, Detail View, Warp marker, and loop APIs available in those
+versions. When Live exposes direct Arrangement MIDI-clip creation, the Remote
+Script uses it; otherwise it copies through an empty Session slot. The separate
+`create_audio_clip` import tool still requires Live 12.0.5 or newer.
