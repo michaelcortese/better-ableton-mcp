@@ -52,9 +52,53 @@ into a chord progression:
     ```
 
 This installs `librosa` and `soundfile`. Audio analysis happens in the MCP
-server process; it does not upload the audio to a hosted analysis service or
-create an intermediate MIDI transcription. The generated accompaniment is a
-normal MIDI chord clip.
+server process and does not create an intermediate MIDI transcription. The
+generated accompaniment is a normal MIDI chord clip. When optional THIRI
+voicing is enabled, only the locally chosen chord symbols and inferred key are
+sent; audio is never uploaded.
+
+### Optional: THIRI theory and voicing
+
+The base server, local MIDI analysis, and selected-audio workflow do not require
+an account or API key. To use hosted chord-theory enrichment, reharmonization,
+or advanced voicings, obtain a key from
+[THIRI Innovate](https://build.thiri.ai/innovate/) and expose it to the MCP
+server process:
+
+```text
+THIRI_API_KEY=your_rotated_key
+```
+
+Use `.env.example` as a reference, but configure the variable in your shell or
+MCP client; the server does not automatically load `.env`. Keep credentials out
+of source control. If a key has been pasted into chat, logs, or a commit, rotate
+it before use.
+
+The official REST endpoint is `https://chords.thiri.ai`. These optional
+variables control the client:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `THIRI_API_KEY` | unset | Bearer credential for hosted THIRI requests. |
+| `THIRI_API_URL` | `https://chords.thiri.ai` | API base URL. Remote URLs must use HTTPS; plain HTTP is accepted only for `localhost`, `127.0.0.1`, or `::1`. |
+| `THIRI_TIMEOUT_SECONDS` | `8` | Positive request timeout in seconds. |
+
+For example, an MCP client configuration can add an `env` object:
+
+```json
+{
+  "mcpServers": {
+    "better-ableton": {
+      "command": "C:\\absolute\\path\\to\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "better_ableton_mcp.server"],
+      "cwd": "C:\\absolute\\path\\to\\better-ableton-mcp",
+      "env": {
+        "THIRI_API_KEY": "your_rotated_key"
+      }
+    }
+  }
+}
+```
 
 ## 3. Add it to an MCP client
 
@@ -120,6 +164,16 @@ The Remote Script listens on TCP port `9877` by default. The MCP server connects
 - **Audio file unavailable or unreadable:** Ableton and the MCP server must expose the clip's source path through the same filesystem. WAV, FLAC, and OGG are dependable choices on typical installs; exact codec support comes from the installed `librosa`/`soundfile` stack. Convert to WAV if a compressed format fails.
 - **Selection exceeds the analysis limit:** Shorten the loop or clip selection to at most 300 seconds of mapped source audio.
 - **No reliable vocal pitches:** Choose a clearer monophonic phrase or lower `minimum_pitch_confidence` from its default of `0.65`. Polyphonic vocals, dense backing tracks, reverb, and heavy noise can confuse the pitch detector.
+- **THIRI_API_KEY is not configured:** Set the key in the environment used to
+  launch the MCP server, then restart the MCP client. Alternatively use
+  `theory_provider="local"`; `auto` also works locally when no key is present.
+- **THIRI is unavailable, timed out, or over quota:** `theory_provider="auto"`
+  returns the local result with a `provider_warning`. An explicit
+  `theory_provider="thiri"` request fails instead of silently changing the
+  requested behavior. `reharmonize_chord_progression` always requires THIRI.
+- **THIRI timeout or URL configuration error:** `THIRI_TIMEOUT_SECONDS` must be
+  numeric and positive. `THIRI_API_URL` must use HTTPS unless it targets a
+  loopback host.
 - **Wrong track changed:** Inspect the session first; MCP tool indices start at zero.
 
 ## Ableton version notes
@@ -129,3 +183,5 @@ Arrangement clip, Detail View, Warp marker, and loop APIs available in those
 versions. When Live exposes direct Arrangement MIDI-clip creation, the Remote
 Script uses it; otherwise it copies through an empty Session slot. The separate
 `create_audio_clip` import tool still requires Live 12.0.5 or newer.
+The THIRI integration changes only the Python MCP server; it does not require a
+new Remote Script command or a different Ableton Live version.

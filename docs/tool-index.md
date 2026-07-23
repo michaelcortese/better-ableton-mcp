@@ -1,6 +1,6 @@
 # Tool index
 
-All 30 exported MCP tools are listed here. Detailed behavior, parameters, examples, and caveats live on the linked feature pages.
+All 32 exported MCP tools are listed here. Detailed behavior, parameters, examples, and caveats live on the linked feature pages.
 
 ## Session, tracks, and clips
 
@@ -51,6 +51,8 @@ See [Session organization](features/organization.md).
 | Tool | Purpose |
 | --- | --- |
 | `analyze_track_harmony` | Infer key, mode, and pitch-class weight from MIDI. |
+| `analyze_midi_progression` | Detect bar-level MIDI chords locally and optionally enrich them with THIRI theory data. |
+| `reharmonize_chord_progression` | Ask THIRI for alternatives to a chord-symbol progression. |
 | `generate_for_tracks` | Create melody or chord material fitted to source tracks. |
 | `generate_chords_for_selected_audio` | Analyze a selected monophonic Arrangement audio phrase directly and create a matching MIDI chord clip. |
 | `preview_converted_midi_cleanup` | Report likely conversion artifacts without editing notes. |
