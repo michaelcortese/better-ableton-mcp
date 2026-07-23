@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from collections import Counter
 from typing import Any, Mapping, Sequence
@@ -10,6 +11,19 @@ from .audio_analysis import AudioHarmonicAnalysis
 
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 SCALES = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10)}
+CHORD_TEMPLATES = (
+    ("", (0, 4, 7)),
+    ("m", (0, 3, 7)),
+    ("dim", (0, 3, 6)),
+    ("aug", (0, 4, 8)),
+    ("sus2", (0, 2, 7)),
+    ("sus4", (0, 5, 7)),
+    ("7", (0, 4, 7, 10)),
+    ("maj7", (0, 4, 7, 11)),
+    ("m7", (0, 3, 7, 10)),
+    ("m7b5", (0, 3, 6, 10)),
+    ("dim7", (0, 3, 6, 9)),
+)
 
 
 def _flatten_notes(context: dict[str, Any]) -> list[dict[str, Any]]:
@@ -63,6 +77,109 @@ def infer_key_from_pitch_class_weights(
         "confidence": round(coverage, 3),
         "pitch_classes": {NOTE_NAMES[pc]: round(weight, 3) for pc, weight in sorted(histogram.items())},
     }
+
+
+def key_symbol(key: Mapping[str, Any]) -> str:
+    """Return THIRI-compatible compact key notation such as C or F#m."""
+    root = NOTE_NAMES[int(key["root"]) % 12]
+    return root + ("m" if str(key["mode"]) == "minor" else "")
+
+
+def _detect_chord_symbol(weights: Mapping[int, float]) -> dict[str, Any]:
+    normalized = Counter(
+        {int(pitch_class) % 12: max(0.0, float(weight)) for pitch_class, weight in weights.items()}
+    )
+    total = sum(normalized.values())
+    if total <= 0.0:
+        raise ValueError("Cannot detect a chord without pitch-class evidence")
+    present = {pitch_class for pitch_class, weight in normalized.items() if weight / total >= 0.08}
+
+    candidates = []
+    for root in range(12):
+        for suffix, intervals in CHORD_TEMPLATES:
+            members = {(root + interval) % 12 for interval in intervals}
+            coverage = sum(normalized[pitch_class] for pitch_class in members) / total
+            completeness = len(present & members) / len(members)
+            root_strength = normalized[root] / total
+            extra = max(0.0, 1.0 - coverage)
+            complexity_penalty = max(0, len(intervals) - 3) * 0.015
+            score = (
+                coverage * 0.7
+                + completeness * 0.25
+                + root_strength * 0.1
+                - extra * 0.2
+                - complexity_penalty
+            )
+            candidates.append((score, -len(intervals), -root, suffix, root, members))
+
+    score, _, _, suffix, root, members = max(candidates)
+    return {
+        "symbol": NOTE_NAMES[root] + suffix,
+        "root": NOTE_NAMES[root],
+        "quality": suffix or "major",
+        "pitch_classes": [NOTE_NAMES[pitch_class] for pitch_class in sorted(present)],
+        "template_pitch_classes": [
+            NOTE_NAMES[pitch_class] for pitch_class in sorted(members)
+        ],
+        "confidence": round(max(0.0, min(1.0, score)), 3),
+    }
+
+
+def detect_midi_chord_progression(
+    context: dict[str, Any],
+    *,
+    beats_per_bar: float = 4.0,
+) -> list[dict[str, Any]]:
+    """Detect one chord candidate per non-empty bar of every MIDI clip."""
+    if beats_per_bar <= 0.0:
+        raise ValueError("beats_per_bar must be positive")
+    progression = []
+    for track in context.get("tracks", []):
+        for clip in track.get("clips", []):
+            notes = [
+                note for note in clip.get("notes", []) if not bool(note.get("mute", False))
+            ]
+            if not notes:
+                continue
+            max_note_end = max(
+                float(note.get("start_time", 0.0))
+                + max(0.0, float(note.get("duration", 0.0)))
+                for note in notes
+            )
+            clip_length = max(float(clip.get("length", 0.0)), max_note_end)
+            bar_count = max(1, int(math.ceil(clip_length / beats_per_bar - 1e-9)))
+            for bar in range(bar_count):
+                start = bar * beats_per_bar
+                end = min(clip_length, start + beats_per_bar)
+                weights: Counter[int] = Counter()
+                midi_pitches = set()
+                for note in notes:
+                    note_start = float(note.get("start_time", 0.0))
+                    note_end = note_start + max(0.0, float(note.get("duration", 0.0)))
+                    overlap = max(0.0, min(note_end, end) - max(note_start, start))
+                    if overlap <= 0.0:
+                        continue
+                    pitch = int(note["pitch"])
+                    weights[pitch % 12] += overlap
+                    midi_pitches.add(pitch)
+                if not weights:
+                    continue
+                detected = _detect_chord_symbol(weights)
+                progression.append(
+                    {
+                        "track_index": int(track.get("index", -1)),
+                        "track_name": str(track.get("name", "")),
+                        "view": str(clip.get("view", "")),
+                        "clip_index": int(clip.get("index", -1)),
+                        "clip_name": str(clip.get("name", "")),
+                        "bar": bar,
+                        "start_time": round(start, 6),
+                        "duration": round(max(0.0, end - start), 6),
+                        "midi_pitches": sorted(midi_pitches),
+                        **detected,
+                    }
+                )
+    return progression
 
 
 def _scale_pitches(root: int, mode: str, low: int, high: int) -> list[int]:
@@ -220,11 +337,46 @@ def generate_vocal_chords(
         "key": key,
         "kind": "chords",
         "bars": bars,
+        "beats_per_bar": round(float(beats_per_bar), 6),
         "length_beats": round(float(output_length_beats), 6),
         "notes": generated,
         "degrees": degrees,
         "chords": chord_names,
     }
+
+
+def replace_generated_voicings(
+    generated: dict[str, Any],
+    midi_voicings: Sequence[Sequence[int]],
+    *,
+    velocity: int = 76,
+) -> dict[str, Any]:
+    """Replace locally voiced chords while preserving the generated timeline."""
+    chords = list(generated.get("chords", []))
+    if len(midi_voicings) != len(chords):
+        raise ValueError("A MIDI voicing is required for every generated chord")
+    beats_per_bar = float(generated["beats_per_bar"])
+    output_length = float(generated["length_beats"])
+    notes = []
+    for index, voicing in enumerate(midi_voicings):
+        start = index * beats_per_bar
+        duration = min(beats_per_bar, output_length - start)
+        if duration <= 0.0:
+            break
+        if not voicing:
+            raise ValueError(f"THIRI returned an empty voicing for chord {index + 1}")
+        for pitch in sorted({int(value) for value in voicing}):
+            if not 0 <= pitch <= 127:
+                raise ValueError("THIRI returned a MIDI pitch outside 0 through 127")
+            notes.append(
+                {
+                    "pitch": pitch,
+                    "start_time": round(start, 6),
+                    "duration": round(duration, 6),
+                    "velocity": int(velocity),
+                }
+            )
+    return {**generated, "notes": notes}
 
 
 def generate_melody(

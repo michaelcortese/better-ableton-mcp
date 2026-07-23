@@ -82,6 +82,29 @@ track index, clip slot, key, and note count.
 
 If a named source is a Group Track, its descendant MIDI tracks are included automatically.
 
+## Detect and reharmonize a MIDI progression
+
+Local detection works offline:
+
+```text
+Analyze Arrangement MIDI on tracks 2 and 5 one four-beat bar at a time. Detect
+the chord symbols locally and report the inferred key, confidence, and source
+clip for every result. Do not change Live.
+```
+
+To use optional hosted theory, configure `THIRI_API_KEY` and ask:
+
+```text
+Analyze the same MIDI progression with theory_provider="thiri". Then
+reharmonize the detected chord symbols using secondary_dominant in the inferred
+key. Return the original and alternative progressions and any quota fields.
+```
+
+Only detected chord symbols and the inferred key are sent for analysis; raw
+MIDI, audio, track names, and clip names stay local. Reharmonization sends the
+specified chord-symbol list, technique, and key. Use `theory_provider="auto"`
+for local fallback or `"thiri"` when hosted failure should stop the request.
+
 ## Generate chords under a melody
 
 ```text
@@ -114,6 +137,17 @@ for `seed=12`. The defaults (`selection_mode="clip"`, `bars=0`) analyze the
 entire selected clip directly from audio, then create a MIDI triad for each bar
 and trim the last chord to the clip's exact end. No intermediate MIDI
 transcription is created, and no instrument is loaded on a new track.
+
+For THIRI voicings, configure a rotated key and ask:
+
+```text
+Make chords for the selected vocal with theory_provider="thiri" and
+voicing_style="drop-2". Do not create the clip if hosted voicing fails.
+```
+
+With `theory_provider="auto"`, a hosted error instead creates the local triads
+and reports `provider_warning`. Audio, track names, and clip names are never
+sent to THIRI.
 
 To analyze only a phrase, select it and press **Cmd-L** on macOS or **Ctrl-L**
 on Windows to set and enable Live's Arrangement Loop, then ask:

@@ -52,6 +52,7 @@ def test_selected_audio_tool_analyzes_then_creates_aligned_arrangement_clip(monk
     )
     monkeypatch.setattr(server, "get_ableton_connection", lambda: ableton)
     monkeypatch.setattr(server, "analyze_selected_audio", lambda *_args, **_kwargs: context)
+    monkeypatch.setattr(server, "client_for_provider", lambda _provider: None)
 
     response = json.loads(server.generate_chords_for_selected_audio(None, bars=4, seed=7))
 

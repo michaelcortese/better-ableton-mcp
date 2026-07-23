@@ -18,7 +18,10 @@ Preview or apply deterministic track and clip naming and color rules. Applied or
 
 ### MIDI analysis and generation
 
-Analyze selected Session or Arrangement MIDI clips for key and pitch-class emphasis, then generate seeded melody or chord clips from the result.
+Analyze selected Session or Arrangement MIDI clips for key, pitch-class
+emphasis, and bar-level chord symbols, then generate seeded melody or chord
+clips from the result. Optional THIRI integration can enrich detected chords,
+create alternate progressions, and supply advanced MIDI voicings.
 
 ### Harmonize selected vocals
 
@@ -52,4 +55,6 @@ Copy the new clip into Arrangement View at beat 32.
 - The optional `audio` dependencies for selected-audio chord generation
 - Ableton Live 12.0.5 or newer only when using `create_audio_clip`
 
-The project is MIT licensed and sends no analytics or usage telemetry.
+The project is MIT licensed and sends no analytics or usage telemetry. All
+features work locally except explicitly optional THIRI theory,
+reharmonization, and voicing requests.

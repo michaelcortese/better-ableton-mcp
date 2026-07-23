@@ -3,19 +3,21 @@
 Better Ableton MCP can analyze the MIDI already in a Live Set, create new
 melody or chord clips that fit it, derive a chord progression from a selected
 monophonic audio phrase, and clean common artifacts from Ableton's Convert
-Melody/Harmony to MIDI results. These features run locally: the "AI" label on
-generated clips is a naming convention, not a call to a hosted model or music
-service.
+Melody/Harmony to MIDI results. The "AI" label on generated clips is a naming
+convention. Optional THIRI requests can enrich locally detected chords,
+reharmonize chord symbols, or replace local triads with hosted voicings; the
+core workflows remain available offline.
 
 Track and clip indices are zero-based. Use the session-inspection tools first if
 you do not know the indices in the current Set.
 
 ## Choosing source material
 
-`analyze_track_harmony` and `generate_for_tracks` read MIDI notes from the
-tracks supplied in `track_indices` or `source_track_indices`. Audio clips are
-ignored by those two tools; use `generate_chords_for_selected_audio` for a
-warped, monophonic Arrangement phrase without first converting it to MIDI.
+`analyze_track_harmony`, `analyze_midi_progression`, and
+`generate_for_tracks` read MIDI notes from the tracks supplied in
+`track_indices` or `source_track_indices`. Audio clips are ignored by those
+tools; use `generate_chords_for_selected_audio` for a warped, monophonic
+Arrangement phrase without first converting it to MIDI.
 Ableton's audio-to-MIDI conversion is only needed when you specifically want a
 note transcription for the MIDI cleanup workflow. Muted MIDI notes are ignored
 for MIDI key inference.
@@ -40,9 +42,9 @@ descendant tracks. An empty source-track list is interpreted by the Remote
 Script as all tracks, although passing an explicit list is safer and makes the
 result easier to reproduce.
 
-The Remote Script reads at most 4,096 notes for harmony analysis and generation.
-If a selection is larger, notes are taken in track and clip order until the
-limit is reached.
+The Remote Script reads at most 4,096 notes for key analysis and accompaniment
+generation. `analyze_midi_progression` requests up to 20,000 notes and fails
+instead of returning a partial progression when that limit is reached.
 
 ## Analyze harmony
 
@@ -100,6 +102,74 @@ chord labels are not detected.
 With no notes, the underlying analyzer's neutral fallback is C minor with
 `confidence: 0.0`. Generation rejects an empty source instead of using that
 fallback.
+
+### `analyze_midi_progression`
+
+Detects one chord candidate in each non-empty bar of the selected MIDI clips.
+Pitch-class evidence and key inference are computed locally.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `track_indices` | list of integers | required | MIDI sources; a Group Track includes its descendants. |
+| `clip_scope` | string | `both` | `session`, `arrangement`, or `both`. |
+| `beats_per_bar` | number | `4.0` | Analysis window from `0.25` through `32` beats. |
+| `theory_provider` | string | `auto` | `auto`, `local`, or `thiri`. |
+
+```json
+{
+  "track_indices": [2, 5],
+  "clip_scope": "arrangement",
+  "beats_per_bar": 4.0,
+  "theory_provider": "auto"
+}
+```
+
+The local detector compares duration-weighted pitch classes against major,
+minor, diminished, augmented, suspended, seventh, major-seventh,
+minor-seventh, half-diminished, and diminished-seventh templates. Muted notes
+and empty bars are ignored. The response includes source track/view/clip
+metadata, bar timing, MIDI pitches, detected symbol/root/quality, template
+pitch classes, confidence, inferred key, and `analysis_provider`.
+
+With THIRI enabled, only each locally detected chord symbol and inferred key
+are sent to `/v2/analyze`; raw MIDI, audio, track names, and clip names stay
+local. Repeated chord symbols within one call reuse the first response. Returned
+theory data is attached to each chord. If quota headers are present,
+`thiri_quota` contains `limit` and/or `used`.
+
+#### Provider behavior
+
+- `local` never makes a THIRI request.
+- `auto` uses THIRI when `THIRI_API_KEY` is configured. Without a key it stays
+  local. On a hosted error it returns the local result with
+  `analysis_provider="local"` and a `provider_warning`.
+- `thiri` requires a key and fails on configuration, service, or quota errors
+  instead of silently falling back.
+
+All local detection remains available offline.
+
+### `reharmonize_chord_progression`
+
+Sends chord symbols to THIRI and returns deterministic alternatives. It always
+requires `THIRI_API_KEY`, has no local fallback, and does not read or modify
+Ableton Live.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `progression` | list of strings | required | Between 1 and 32 non-blank chord symbols. |
+| `technique` | string | `auto` | `auto`, `tritone_sub`, `ii_v_insertion`, `modal_interchange`, `diminished_passing`, `secondary_dominant`, `chain_of_dominants`, `coltrane_changes`, or `backdoor`. |
+| `key` | string | empty | Optional compact key context such as `C` or `F#m`. |
+
+```json
+{
+  "progression": ["Cmaj7", "Am7", "Dm7", "G7"],
+  "technique": "secondary_dominant",
+  "key": "C"
+}
+```
+
+The response contains `analysis_provider="thiri"` plus THIRI's response fields.
+When available, `thiri_quota` contains `limit` and/or `used`.
 
 ## Generate a matching clip
 
@@ -251,6 +321,8 @@ source range are filled from the inferred key and progression scoring.
 | `target_view` | string | `arrangement` | `arrangement` creates at the analyzed range's start; `session` uses the first empty Session slot. |
 | `seed` | integer | `0` | Deterministic tie-breaker between equally scored progressions. |
 | `minimum_pitch_confidence` | number | `0.65` | pYIN confidence threshold from `0.05` through `1.0`; lower values admit less certain frames. |
+| `theory_provider` | string | `auto` | `auto`, `local`, or `thiri`. Controls MIDI voicing only; audio analysis and chord selection remain local. |
+| `voicing_style` | string | `triad` | THIRI voicing style; ignored when the resolved provider is local. |
 
 Example with explicit arguments:
 
@@ -261,7 +333,9 @@ Example with explicit arguments:
   "target_track_index": -1,
   "target_view": "arrangement",
   "seed": 12,
-  "minimum_pitch_confidence": 0.65
+  "minimum_pitch_confidence": 0.65,
+  "theory_provider": "auto",
+  "voicing_style": "triad"
 }
 ```
 
@@ -269,8 +343,28 @@ The response is JSON containing the analyzed track, clip, source range, inferred
 major or natural-minor key and confidence, detected pitch-frame count, mean
 pitch confidence, resolved bar count, exact output length in beats, chosen
 triad names, zero-based scale degrees, seed, and created destination. It also
-reports `analysis_mode="direct_audio_pitch_class"`. Chord entries use compact
+reports `analysis_mode="direct_audio_pitch_class"`, the resolved
+`theory_provider`, and applied `voicing_style`. Chord entries use compact
 lead-sheet names such as `C`, `Am`, and `Bdim`.
+
+### Optional THIRI voicings
+
+Local pitch detection, key inference, and chord choice always happen first.
+`local` creates compact `local_triad` voicings without a hosted request. `auto`
+uses THIRI when a key is configured; if THIRI fails or returns unusable MIDI,
+the clip is still created with local triads and a `provider_warning`. Explicit
+`thiri` requires every hosted voicing to succeed; on failure no MIDI clip is
+created.
+
+Supported `voicing_style` values are `rootless`, `bill_evans`, `shell`, `triad`,
+`pad`, `guide-tones`, `guide-tone-1`, `guide-tone-2`,
+`both-guide-tones`, `drop-2`, and `drop-3`. THIRI receives only the chord
+symbol, style, octave 3, inferred key, and previous returned note names for
+voice leading. It never receives audio samples or source names.
+
+THIRI responses add `voice_leading_scores`; individual values may be null. When
+available, `thiri_quota` contains `limit` and/or `used`. Local responses report
+`voicing_style="local_triad"`.
 
 ### Audio-analysis and harmony behavior
 
@@ -324,7 +418,7 @@ temporary clip; that fallback requires an empty Session slot.
 ### Local file and privacy requirements
 
 Pitch analysis happens in the Python MCP server process and audio samples are
-not uploaded or sent through the MCP protocol. The source path reported by Live
+not uploaded to THIRI. The source path reported by Live
 must be an absolute, readable file path on the MCP server's machine. This works
 naturally when Live and the MCP server run on the same computer. If
 `ABLETON_HOST` points to a different computer, both machines must expose the
@@ -446,15 +540,17 @@ clip could discard notes beyond the limit. Split or narrow the scope first.
 
 1. Run `analyze_track_harmony` to verify that the selected sources imply the
    key you expect.
-2. Call `generate_for_tracks` with an explicit source list and seed. Audition
+2. Run `analyze_midi_progression` when you need bar-level chord labels. Use
+   `reharmonize_chord_progression` only when you want hosted alternatives.
+3. Call `generate_for_tracks` with an explicit source list and seed. Audition
    the generated Session clip and edit it as needed.
-3. To harmonize a vocal directly, select the warped Arrangement clip, loop the
+4. To harmonize a vocal directly, select the warped Arrangement clip, loop the
    intended phrase with **Cmd-L**/**Ctrl-L**, and call
    `generate_chords_for_selected_audio`. Verify the inferred key and audition
    the result with an instrument on the generated MIDI track.
-4. For audio-to-MIDI results, call `preview_converted_midi_cleanup` with the
+5. For audio-to-MIDI results, call `preview_converted_midi_cleanup` with the
    correct mode and a conservative strength.
-5. Review every clip's before/after count and reason summary, then call
+6. Review every clip's before/after count and reason summary, then call
    `clean_converted_midi` with the same arguments. Use Ableton Undo if needed.
 
 ## Implementation references
@@ -463,6 +559,8 @@ clip could discard notes beyond the limit. Split or narrow the scope first.
   [`src/better_ableton_mcp/server.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/server.py)
 - Key inference and deterministic generation:
   [`src/better_ableton_mcp/harmony.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/harmony.py)
+- Optional THIRI REST client:
+  [`src/better_ableton_mcp/thiri.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/thiri.py)
 - Local pitch detection and Warp-marker mapping:
   [`src/better_ableton_mcp/audio_analysis.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/src/better_ableton_mcp/audio_analysis.py)
 - Converted-MIDI detection and cleanup:
@@ -473,5 +571,7 @@ clip could discard notes beyond the limit. Split or narrow the scope first.
   [`tests/test_harmony.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_harmony.py)
   [`tests/test_audio_analysis.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_audio_analysis.py),
   [`tests/test_server_audio.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_server_audio.py),
+  [`tests/test_thiri.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_thiri.py),
+  [`tests/test_server_thiri.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_server_thiri.py),
   [`tests/test_remote_script.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_remote_script.py),
   and [`tests/test_midi_cleanup.py`](https://github.com/michaelcortese/better-ableton-mcp/blob/main/tests/test_midi_cleanup.py)

@@ -12,9 +12,22 @@ from typing import AsyncIterator, Dict, Any, List, Union
 from .telemetry import record_startup
 from .telemetry_decorator import telemetry_tool, rich_telemetry_tool
 from .audio_analysis import analyze_selected_audio
-from .harmony import generate_accompaniment, generate_vocal_chords, infer_key
+from .harmony import (
+    detect_midi_chord_progression,
+    generate_accompaniment,
+    generate_vocal_chords,
+    infer_key,
+    key_symbol,
+    replace_generated_voicings,
+)
 from .midi_cleanup import clean_midi_context
 from .organization import CATEGORIES, build_sort_plan
+from .thiri import (
+    REHARMONIZATION_TECHNIQUES,
+    VOICING_STYLES,
+    ThiriError,
+    client_for_provider,
+)
 
 ABLETON_HOST = os.environ.get("ABLETON_HOST", "localhost")
 ABLETON_PORT = int(os.environ.get("ABLETON_PORT", "9877"))
@@ -965,6 +978,123 @@ def analyze_track_harmony(
         return f"Error analyzing harmony: {exc}"
 
 
+@mcp.tool()
+def analyze_midi_progression(
+    ctx: Context,
+    track_indices: List[int],
+    clip_scope: str = "both",
+    beats_per_bar: float = 4.0,
+    theory_provider: str = "auto",
+) -> str:
+    """Detect bar-level chords in MIDI clips and optionally label them with THIRI.
+
+    Ableton MIDI is analyzed locally. When THIRI is selected, only the detected
+    chord symbols and inferred key are sent to the hosted theory API; track
+    names, clip names, note events, and audio are not sent.
+    """
+    del ctx
+    if clip_scope not in {"session", "arrangement", "both"}:
+        return "Error: clip_scope must be 'session', 'arrangement', or 'both'"
+    if not 0.25 <= beats_per_bar <= 32.0:
+        return "Error: beats_per_bar must be between 0.25 and 32"
+    try:
+        client = client_for_provider(theory_provider)
+        ableton = get_ableton_connection()
+        context = ableton.send_command(
+            "get_midi_context",
+            {
+                "track_indices": track_indices,
+                "clip_scope": clip_scope,
+                "max_notes": 20000,
+            },
+        )
+        if context.get("truncated", False):
+            return (
+                "Error: MIDI analysis was truncated at 20,000 notes; "
+                "select fewer tracks or a narrower clip scope"
+            )
+        progression = detect_midi_chord_progression(
+            context, beats_per_bar=beats_per_bar
+        )
+        if not progression:
+            return "Error: no chord evidence was found in the selected MIDI clips"
+        key = infer_key(context)
+        provider_used = "local"
+        provider_warning = ""
+        quota = {}
+        if client is not None:
+            try:
+                cached = {}
+                thiri_key = key_symbol(key)
+                for chord in progression:
+                    symbol = chord["symbol"]
+                    if symbol not in cached:
+                        result = client.analyze_chord(symbol, key=thiri_key)
+                        cached[symbol] = result.data
+                        if result.quota:
+                            quota = result.quota
+                    chord["theory"] = cached[symbol]
+                provider_used = "thiri"
+            except ThiriError as exc:
+                if theory_provider == "thiri":
+                    raise
+                provider_warning = f"{exc}; local chord detection was used"
+
+        response = {
+            "key": key,
+            "source_note_count": context.get("note_count", 0),
+            "beats_per_bar": beats_per_bar,
+            "analysis_provider": provider_used,
+            "progression": progression,
+        }
+        if provider_warning:
+            response["provider_warning"] = provider_warning
+        if quota:
+            response["thiri_quota"] = quota
+        return json.dumps(response, indent=2)
+    except (ThiriError, ValueError) as exc:
+        logger.error("Error analyzing MIDI progression: %s", exc)
+        return f"Error analyzing MIDI progression: {exc}"
+    except Exception as exc:
+        logger.error("Error analyzing MIDI progression: %s", exc)
+        return f"Error analyzing MIDI progression: {exc}"
+
+
+@mcp.tool()
+def reharmonize_chord_progression(
+    ctx: Context,
+    progression: List[str],
+    technique: str = "auto",
+    key: str = "",
+) -> str:
+    """Ask THIRI for deterministic alternatives to a chord-symbol progression."""
+    del ctx
+    if not 1 <= len(progression) <= 32:
+        return "Error: progression must contain between 1 and 32 chord symbols"
+    if any(not str(chord).strip() for chord in progression):
+        return "Error: progression cannot contain blank chord symbols"
+    if technique not in REHARMONIZATION_TECHNIQUES:
+        return (
+            "Error: unsupported technique; use auto, tritone_sub, ii_v_insertion, "
+            "modal_interchange, diminished_passing, secondary_dominant, "
+            "chain_of_dominants, coltrane_changes, or backdoor"
+        )
+    try:
+        client = client_for_provider("thiri")
+        result = client.reharmonize(
+            [str(chord).strip() for chord in progression],
+            technique=technique,
+            key=key.strip(),
+        )
+        response = {"analysis_provider": "thiri", **result.data}
+        if result.quota:
+            response["thiri_quota"] = result.quota
+        return json.dumps(response, indent=2)
+    except (ThiriError, ValueError) as exc:
+        logger.error("Error reharmonizing chord progression: %s", exc)
+        return f"Error reharmonizing chord progression: {exc}"
+
+
 def _format_cleanup_report(cleaned: Dict[str, Any]) -> Dict[str, Any]:
     clips = []
     for clip in cleaned["clips"]:
@@ -1189,6 +1319,8 @@ def generate_chords_for_selected_audio(
     target_view: str = "arrangement",
     seed: int = 0,
     minimum_pitch_confidence: float = 0.65,
+    theory_provider: str = "auto",
+    voicing_style: str = "triad",
 ) -> str:
     """Create chords that fit the selected vocal or monophonic audio phrase.
 
@@ -1208,8 +1340,13 @@ def generate_chords_for_selected_audio(
         return "Error: target_view must be 'arrangement' or 'session'"
     if not 0.05 <= minimum_pitch_confidence <= 1.0:
         return "Error: minimum_pitch_confidence must be between 0.05 and 1.0"
+    if theory_provider not in {"auto", "local", "thiri"}:
+        return "Error: theory_provider must be 'auto', 'local', or 'thiri'"
+    if voicing_style not in VOICING_STYLES:
+        return "Error: unsupported THIRI voicing_style"
 
     try:
+        thiri_client = client_for_provider(theory_provider)
         ableton = get_ableton_connection()
         selection = ableton.send_command(
             "get_selected_audio_context", {"selection_mode": selection_mode}
@@ -1240,6 +1377,44 @@ def generate_chords_for_selected_audio(
             output_length_beats=output_length,
             seed=seed,
         )
+        provider_used = "local"
+        provider_warning = ""
+        quota = {}
+        voice_leading_scores = []
+        if thiri_client is not None:
+            try:
+                midi_voicings = []
+                previous_notes = None
+                thiri_key = key_symbol(generated["key"])
+                for chord in generated["chords"]:
+                    result = thiri_client.generate_voicing(
+                        chord,
+                        style=voicing_style,
+                        octave=3,
+                        previous_notes=previous_notes,
+                        key_context=thiri_key,
+                    )
+                    midi = result.data.get("midi")
+                    notes = result.data.get("notes")
+                    if not isinstance(midi, list) or not midi:
+                        raise ThiriError("THIRI returned a voicing without MIDI notes")
+                    midi_voicings.append([int(pitch) for pitch in midi])
+                    previous_notes = (
+                        [str(note) for note in notes]
+                        if isinstance(notes, list) and notes
+                        else None
+                    )
+                    voice_leading_scores.append(
+                        result.data.get("voiceLeadingScore")
+                    )
+                    if result.quota:
+                        quota = result.quota
+                generated = replace_generated_voicings(generated, midi_voicings)
+                provider_used = "thiri"
+            except (ThiriError, TypeError, ValueError) as exc:
+                if theory_provider == "thiri":
+                    raise ThiriError(str(exc)) from exc
+                provider_warning = f"{exc}; local triad voicings were used"
         track_name = f"AI {generated['key']['name']} Vocal Chords"
         destination_time = (
             float(selection["selection_start"]) if target_view == "arrangement" else 0.0
@@ -1256,31 +1431,39 @@ def generate_chords_for_selected_audio(
                 "notes": generated["notes"],
             },
         )
-        return json.dumps(
-            {
-                "status": "created",
-                "selection": {
-                    "source": selection["selection_source"],
-                    "track_index": selection["selected_track_index"],
-                    "track_name": selection["selected_track_name"],
-                    "clip_index": selection["clip_index"],
-                    "clip_name": selection["clip_name"],
-                    "start": selection["selection_start"],
-                    "end": selection["selection_end"],
-                },
-                "analysis": generated["key"],
-                "analysis_mode": "direct_audio_pitch_class",
-                "detected_pitch_frame_count": audio_context.voiced_frame_count,
-                "mean_pitch_confidence": audio_context.mean_confidence,
-                "bars": resolved_bars,
-                "length_beats": generated["length_beats"],
-                "chords": generated["chords"],
-                "degrees": generated["degrees"],
-                "created": created,
-                "seed": seed,
+        response = {
+            "status": "created",
+            "selection": {
+                "source": selection["selection_source"],
+                "track_index": selection["selected_track_index"],
+                "track_name": selection["selected_track_name"],
+                "clip_index": selection["clip_index"],
+                "clip_name": selection["clip_name"],
+                "start": selection["selection_start"],
+                "end": selection["selection_end"],
             },
-            indent=2,
-        )
+            "analysis": generated["key"],
+            "analysis_mode": "direct_audio_pitch_class",
+            "theory_provider": provider_used,
+            "voicing_style": (
+                voicing_style if provider_used == "thiri" else "local_triad"
+            ),
+            "detected_pitch_frame_count": audio_context.voiced_frame_count,
+            "mean_pitch_confidence": audio_context.mean_confidence,
+            "bars": resolved_bars,
+            "length_beats": generated["length_beats"],
+            "chords": generated["chords"],
+            "degrees": generated["degrees"],
+            "created": created,
+            "seed": seed,
+        }
+        if provider_warning:
+            response["provider_warning"] = provider_warning
+        if provider_used == "thiri":
+            response["voice_leading_scores"] = voice_leading_scores
+        if quota:
+            response["thiri_quota"] = quota
+        return json.dumps(response, indent=2)
     except Exception as exc:
         logger.error("Error generating chords for selected audio: %s", exc)
         return f"Error generating chords for selected audio: {exc}"

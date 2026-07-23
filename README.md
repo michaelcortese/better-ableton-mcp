@@ -21,6 +21,10 @@ organization layer designed for repeatable daily use.
 - `analyze_track_harmony`: infer key/mode and pitch-class weight from any list
   of MIDI tracks, using Session clips, Arrangement clips, or both. Tracks with
   Arrangement MIDI only are supported; Session clips are not required.
+- `analyze_midi_progression`: detect one chord per non-empty MIDI bar locally,
+  with optional chord-theory enrichment from the THIRI REST API.
+- `reharmonize_chord_progression`: ask THIRI for alternate chord-symbol
+  progressions using a selected reharmonization technique.
 - `generate_for_tracks`: create a melody or chord clip whose scale and pitch
   choices come from the specified tracks. Supplying an Ableton Group Track
   automatically includes its descendants. Seeds make melody variants repeatable.
@@ -68,6 +72,13 @@ Requires Ableton Live 11 or 12 and Python 3.10+.
    pip install -e ".[audio]"
    ```
 
+   Optional hosted theory and voicing features use the official THIRI REST API
+   at `https://chords.thiri.ai`. Create and rotate credentials through
+   [THIRI Innovate](https://build.thiri.ai/innovate/). Use `.env.example` as a
+   reference and set `THIRI_API_KEY` in the environment used to launch the MCP
+   server; `.env` is not loaded automatically. Never commit the key. Rotate any
+   key pasted into chat before use.
+
 4. Add the server to an MCP client. Use absolute paths:
 
    ```json
@@ -91,6 +102,8 @@ side with `ABLETON_HOST` and `ABLETON_PORT` environment variables.
 Preview how you would organize this Ableton set.
 Sort this set: normalize the names and colors of tracks and clips.
 Analyze the harmony in tracks 2, 3, and 6.
+Detect the chord progression in MIDI track 2, one chord per four-beat bar.
+Reharmonize C, Am, F, G using modal interchange.
 Create an 8-bar melody that goes with tracks 2 and 3; use seed 17.
 Create a 4-bar chord clip for the MIDI material in tracks 1, 4, and 5.
 Make a chord progression that goes with the selected vocal clip.
@@ -103,12 +116,15 @@ information first when the intended tracks are ambiguous.
 
 For the selected-vocal request, click a warped Arrangement audio clip so it is
 shown in Clip View. The audio must be monophonic, use any Warp mode except
-Re-Pitch, and be readable from the machine running the MCP server. Analysis and
-chord generation stay local, and no intermediate MIDI transcription is
-created. The defaults (`selection_mode="clip"`, `bars=0`) analyze the whole clip,
-create a new MIDI track, and put an exact-duration MIDI chord clip at the audio
-clip's start; no instrument is loaded. To analyze only a phrase, set and enable
-Live's Arrangement Loop with **Cmd-L**/**Ctrl-L** and use
+Re-Pitch, and be readable from the machine running the MCP server. Audio
+decoding, pitch detection, and chord selection stay local, and no intermediate
+MIDI transcription is created. With the default `theory_provider="auto"`, a
+configured THIRI key is used only to voice the locally chosen chord symbols;
+raw audio, track names, and clip names are never sent. Without a key, the tool
+uses local triads. The defaults (`selection_mode="clip"`, `bars=0`) analyze the
+whole clip, create a new MIDI track, and put an exact-duration MIDI chord clip
+at the audio clip's start; no instrument is loaded. To analyze only a phrase,
+set and enable Live's Arrangement Loop with **Cmd-L**/**Ctrl-L** and use
 `selection_mode="loop"`. Analysis is limited to 300 seconds of source audio per
 request.
 

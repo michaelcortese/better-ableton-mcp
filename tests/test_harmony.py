@@ -1,5 +1,11 @@
 from better_ableton_mcp.audio_analysis import AudioHarmonicAnalysis, PitchClassObservation
-from better_ableton_mcp.harmony import generate_accompaniment, generate_vocal_chords, infer_key
+from better_ableton_mcp.harmony import (
+    detect_midi_chord_progression,
+    generate_accompaniment,
+    generate_vocal_chords,
+    infer_key,
+    replace_generated_voicings,
+)
 
 
 def context(notes):
@@ -83,3 +89,60 @@ def test_vocal_chords_trim_the_last_chord_to_selected_audio_length():
     final_notes = [note for note in result["notes"] if note["start_time"] == 8.0]
     assert final_notes
     assert {note["duration"] for note in final_notes} == {2.0}
+
+
+def test_detects_bar_level_chords_from_midi_without_external_service():
+    midi_context = {
+        "tracks": [
+            {
+                "index": 4,
+                "name": "Keys",
+                "clips": [
+                    {
+                        "view": "arrangement",
+                        "index": 1,
+                        "name": "Verse",
+                        "length": 8.0,
+                        "notes": [
+                            {"pitch": pitch, "start_time": start, "duration": 4.0}
+                            for start, pitches in (
+                                (0.0, (60, 64, 67, 71)),
+                                (4.0, (62, 65, 69)),
+                            )
+                            for pitch in pitches
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+    progression = detect_midi_chord_progression(midi_context)
+
+    assert [chord["symbol"] for chord in progression] == ["Cmaj7", "Dm"]
+    assert progression[0]["track_index"] == 4
+    assert progression[1]["start_time"] == 4.0
+
+
+def test_replaces_local_triads_with_provider_midi_voicings():
+    source = AudioHarmonicAnalysis(
+        track_index=2,
+        track_name="Vocal",
+        clip_index=0,
+        clip_name="Phrase",
+        selection_length_beats=6.0,
+        observations=(PitchClassObservation(0.0, 6.0, 0, 0.9),),
+        pitch_class_weights=(5.4,) + (0.0,) * 11,
+        mean_confidence=0.9,
+    )
+    generated = generate_vocal_chords(source, 2, output_length_beats=6.0)
+
+    replaced = replace_generated_voicings(
+        generated,
+        ((48, 55, 59, 64), (50, 57, 60, 65)),
+    )
+
+    assert len(replaced["notes"]) == 8
+    second_chord = [note for note in replaced["notes"] if note["start_time"] == 4.0]
+    assert {note["duration"] for note in second_chord} == {2.0}
+    assert {note["pitch"] for note in second_chord} == {50, 57, 60, 65}
