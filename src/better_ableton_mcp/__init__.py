@@ -1,3 +1,5 @@
 """A privacy-first, organization-focused Ableton Live MCP server."""
 
-__version__ = "0.3.0"
+from importlib.metadata import version as _version
+
+__version__ = _version("better-ableton-mcp")
