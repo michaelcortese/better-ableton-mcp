@@ -53,7 +53,13 @@ def classify_track(track: dict[str, Any]) -> str:
 
     scores = Counter()
     for category, words in KEYWORDS.items():
-        scores[category] = sum(2 if word in str(track.get("name", "")).lower() else 1 for word in words if word in haystack)
+        # Give equal weight to keywords regardless of source (name, group name, devices)
+        for word in words:
+            if word in haystack:
+                scores[category] += 1
+                # Bonus if the keyword appears in the track name itself (more specific signal)
+                if word in str(track.get("name", "")).lower():
+                    scores[category] += 1
 
     # Drum Rack is stronger evidence than a vague track name such as "MIDI 1".
     if "drumrack" in haystack or "drum rack" in haystack:
