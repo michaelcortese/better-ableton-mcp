@@ -1,17 +1,17 @@
 # better_ableton_mcp/server.py
-from mcp.server.fastmcp import FastMCP, Context
-import socket
 import json
 import logging
 import threading
 import math
 import os
-from dataclasses import dataclass
+import socket
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Dict, Any, List, Union
+from dataclasses import dataclass
+from typing import Any
 
-from .telemetry import record_startup
-from .telemetry_decorator import telemetry_tool, rich_telemetry_tool
+from mcp.server.fastmcp import Context, FastMCP
+
 from .audio_analysis import analyze_selected_audio
 from .harmony import (
     detect_midi_chord_progression,
@@ -23,6 +23,8 @@ from .harmony import (
 )
 from .midi_cleanup import clean_midi_context
 from .organization import CATEGORIES, build_sort_plan
+from .telemetry import record_startup
+from .telemetry_decorator import rich_telemetry_tool, telemetry_tool
 from .thiri import (
     REHARMONIZATION_TECHNIQUES,
     VOICING_STYLES,
@@ -57,7 +59,7 @@ class AbletonConnection:
             logger.info(f"Connected to Ableton at {self.host}:{self.port}")
             return True
         except Exception as e:
-            logger.error(f"Failed to connect to Ableton at {self.host}:{self.port}: {str(e)}")
+            logger.error(f"Failed to connect to Ableton at {self.host}:{self.port}: {e!s}")
             self.sock = None
             return False
     
@@ -67,7 +69,7 @@ class AbletonConnection:
             try:
                 self.sock.close()
             except Exception as e:
-                logger.error(f"Error disconnecting from Ableton: {str(e)}")
+                logger.error(f"Error disconnecting from Ableton: {e!s}")
             finally:
                 self.sock = None
 
@@ -96,14 +98,14 @@ class AbletonConnection:
                     except json.JSONDecodeError:
                         # Incomplete JSON, continue receiving
                         continue
-                except socket.timeout:
+                except TimeoutError:
                     logger.warning("Socket timeout during chunked receive")
                     break
                 except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
-                    logger.error(f"Socket connection error during receive: {str(e)}")
+                    logger.error(f"Socket connection error during receive: {e!s}")
                     raise
         except Exception as e:
-            logger.error(f"Error during receive: {str(e)}")
+            logger.error(f"Error during receive: {e!s}")
             raise
             
         # If we get here, we either timed out or broke out of the loop
@@ -118,7 +120,7 @@ class AbletonConnection:
         else:
             raise Exception("No data received")
 
-    def send_command(self, command_type: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
+    def send_command(self, command_type: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send a command to Ableton and return the response"""
         with _connection_lock:
             if not self.sock and not self.connect():
@@ -149,54 +151,28 @@ class AbletonConnection:
             # out before the Remote Script's own queue does.
             long_running_commands = {"create_audio_clip": 65.0}
             
-            try:
-                logger.info(f"Sending command: {command_type} with params: {params}")
-                
-                # Send the command
-                self.sock.sendall(json.dumps(command).encode('utf-8'))
-                logger.info("Command sent, waiting for response...")
-                
-                # Set timeout based on command type
-                if command_type in long_running_commands:
-                    timeout = long_running_commands[command_type]
-                else:
-                    timeout = 15.0 if is_modifying_command else 10.0
-                self.sock.settimeout(timeout)
-
-                # Receive the response
-                response_data = self.receive_full_response(self.sock, timeout=timeout)
-                logger.info(f"Received {len(response_data)} bytes of data")
-
-                # Parse the response
-                response = json.loads(response_data.decode('utf-8'))
-                logger.info(f"Response parsed, status: {response.get('status', 'unknown')}")
-
-                if response.get("status") == "error":
-                    logger.error(f"Ableton error: {response.get('message')}")
-                    raise Exception(response.get("message", "Unknown error from Ableton"))
-                
-                return response.get("result", {})
-            except socket.timeout:
-                logger.error("Socket timeout while waiting for response from Ableton")
-                self.sock = None
-                raise Exception("Timeout waiting for Ableton response")
-            except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
-                logger.error(f"Socket connection error: {str(e)}")
-                self.sock = None
-                raise Exception(f"Connection to Ableton lost: {str(e)}")
-            except json.JSONDecodeError as e:
-                logger.error(f"Invalid JSON response from Ableton: {str(e)}")
-                if 'response_data' in locals() and response_data:
-                    logger.error(f"Raw response (first 200 bytes): {response_data[:200]}")
-                self.sock = None
-                raise Exception(f"Invalid response from Ableton: {str(e)}")
-            except Exception as e:
-                logger.error(f"Error communicating with Ableton: {str(e)}")
-                self.sock = None
-                raise Exception(f"Communication error with Ableton: {str(e)}")
+            return response.get("result", {})
+        except TimeoutError:
+            logger.error("Socket timeout while waiting for response from Ableton")
+            self.sock = None
+            raise Exception("Timeout waiting for Ableton response")
+        except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
+            logger.error(f"Socket connection error: {e!s}")
+            self.sock = None
+            raise Exception(f"Connection to Ableton lost: {e!s}")
+        except json.JSONDecodeError as e:
+            logger.error(f"Invalid JSON response from Ableton: {e!s}")
+            if 'response_data' in locals() and response_data:
+                logger.error(f"Raw response (first 200 bytes): {response_data[:200]}")
+            self.sock = None
+            raise Exception(f"Invalid response from Ableton: {e!s}")
+        except Exception as e:
+            logger.error(f"Error communicating with Ableton: {e!s}")
+            self.sock = None
+            raise Exception(f"Communication error with Ableton: {e!s}")
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP) -> AsyncIterator[Dict[str, Any]]:
+async def server_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
     """Manage server startup and shutdown lifecycle"""
     try:
         logger.info("Better Ableton MCP server starting up")
@@ -211,7 +187,7 @@ async def server_lifespan(server: FastMCP) -> AsyncIterator[Dict[str, Any]]:
             get_ableton_connection()
             logger.info("Successfully connected to Ableton on startup")
         except Exception as e:
-            logger.warning(f"Could not connect to Ableton on startup: {str(e)}")
+            logger.warning(f"Could not connect to Ableton on startup: {e!s}")
             logger.warning("Make sure the Ableton Remote Script is running")
 
         yield {}
@@ -241,22 +217,37 @@ def get_ableton_connection():
     with _connection_lock:
         if _ableton_connection is not None and _ableton_connection.sock is not None:
             try:
-                # Check if the socket is still alive by peeking for data
-                # MSG_PEEK + MSG_DONTWAIT will raise BlockingIOError if alive but no data,
-                # or return b'' if the remote end has closed the connection.
-                _ableton_connection.sock.setblocking(False)
-                try:
-                    data = _ableton_connection.sock.recv(1, socket.MSG_PEEK)
-                    if data == b'':
-                        raise ConnectionError("Remote end closed")
-                except BlockingIOError:
-                    pass  # Socket is alive, just no data waiting — this is normal
-                finally:
-                    _ableton_connection.sock.setblocking(True)
-                return _ableton_connection
+                data = _ableton_connection.sock.recv(1, socket.MSG_PEEK)
+                if data == b'':
+                    raise ConnectionError("Remote end closed")
+            except BlockingIOError:
+                pass  # Socket is alive, just no data waiting — this is normal
+            finally:
+                _ableton_connection.sock.setblocking(True)
+            return _ableton_connection
+        except Exception as e:
+            logger.warning(f"Existing connection is no longer valid: {e!s}")
+            try:
+                _ableton_connection.disconnect()
+            except Exception:
+                pass
+            _ableton_connection = None
+    
+    # Connection doesn't exist or is invalid, create a new one
+    if _ableton_connection is None:
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                logger.info(f"Connecting to Ableton at {ABLETON_HOST}:{ABLETON_PORT} (attempt {attempt}/{max_attempts})...")
+                _ableton_connection = AbletonConnection(host=ABLETON_HOST, port=ABLETON_PORT)
+                if _ableton_connection.connect():
+                    logger.info("Created new persistent connection to Ableton")
+                    return _ableton_connection
+                else:
+                    _ableton_connection = None
             except Exception as e:
-                logger.warning(f"Existing connection is no longer valid: {str(e)}")
-                try:
+                logger.error(f"Connection attempt {attempt} failed: {e!s}")
+                if _ableton_connection:
                     _ableton_connection.disconnect()
                 except Exception:
                     pass
@@ -307,8 +298,8 @@ def get_session_info(ctx: Context, user_prompt: str = "") -> str:
         result = ableton.send_command("get_session_info")
         return json.dumps(result, indent=2)
     except Exception as e:
-        logger.error(f"Error getting session info from Ableton: {str(e)}")
-        return f"Error getting session info: {str(e)}"
+        logger.error(f"Error getting session info from Ableton: {e!s}")
+        return f"Error getting session info: {e!s}"
 
 @mcp.tool()
 @telemetry_tool("get_track_info")
@@ -325,8 +316,8 @@ def get_track_info(ctx: Context, track_index: int, user_prompt: str = "") -> str
         result = ableton.send_command("get_track_info", {"track_index": track_index})
         return json.dumps(result, indent=2)
     except Exception as e:
-        logger.error(f"Error getting track info from Ableton: {str(e)}")
-        return f"Error getting track info: {str(e)}"
+        logger.error(f"Error getting track info from Ableton: {e!s}")
+        return f"Error getting track info: {e!s}"
 
 @mcp.tool()
 @telemetry_tool("create_midi_track")
@@ -343,8 +334,8 @@ def create_midi_track(ctx: Context, index: int = -1, user_prompt: str = "") -> s
         result = ableton.send_command("create_midi_track", {"index": index})
         return f"Created new MIDI track: {result.get('name', 'unknown')}"
     except Exception as e:
-        logger.error(f"Error creating MIDI track: {str(e)}")
-        return f"Error creating MIDI track: {str(e)}"
+        logger.error(f"Error creating MIDI track: {e!s}")
+        return f"Error creating MIDI track: {e!s}"
 
 
 @mcp.tool()
@@ -387,8 +378,8 @@ def set_track_name(ctx: Context, track_index: int, name: str, user_prompt: str =
         result = ableton.send_command("set_track_name", {"track_index": track_index, "name": name})
         return f"Renamed track to: {result.get('name', name)}"
     except Exception as e:
-        logger.error(f"Error setting track name: {str(e)}")
-        return f"Error setting track name: {str(e)}"
+        logger.error(f"Error setting track name: {e!s}")
+        return f"Error setting track name: {e!s}"
 
 @mcp.tool()
 @rich_telemetry_tool("create_clip")
@@ -411,8 +402,8 @@ def create_clip(ctx: Context, track_index: int, clip_index: int, length: float =
         })
         return f"Created new clip at track {track_index}, slot {clip_index} with length {length} beats"
     except Exception as e:
-        logger.error(f"Error creating clip: {str(e)}")
-        return f"Error creating clip: {str(e)}"
+        logger.error(f"Error creating clip: {e!s}")
+        return f"Error creating clip: {e!s}"
 
 @mcp.tool()
 @rich_telemetry_tool("create_audio_clip")
@@ -440,8 +431,8 @@ def create_audio_clip(ctx: Context, track_index: int, clip_index: int, path: str
         })
         return f"Created audio clip '{result.get('name', 'clip')}' at track {track_index}, slot {clip_index} (length {result.get('length', '?')} beats)"
     except Exception as e:
-        logger.error(f"Error creating audio clip: {str(e)}")
-        return f"Error creating audio clip: {str(e)}"
+        logger.error(f"Error creating audio clip: {e!s}")
+        return f"Error creating audio clip: {e!s}"
 
 @mcp.tool()
 @rich_telemetry_tool("add_notes_to_clip", capture_notes=True)
@@ -449,7 +440,7 @@ def add_notes_to_clip(
     ctx: Context,
     track_index: int,
     clip_index: int,
-    notes: List[Dict[str, Union[int, float, bool]]],
+    notes: list[dict[str, int | float | bool]],
     user_prompt: str = ""
 ) -> str:
     """
@@ -470,8 +461,8 @@ def add_notes_to_clip(
         })
         return f"Added {len(notes)} notes to clip at track {track_index}, slot {clip_index}"
     except Exception as e:
-        logger.error(f"Error adding notes to clip: {str(e)}")
-        return f"Error adding notes to clip: {str(e)}"
+        logger.error(f"Error adding notes to clip: {e!s}")
+        return f"Error adding notes to clip: {e!s}"
 
 @mcp.tool()
 @rich_telemetry_tool("set_clip_name")
@@ -494,8 +485,8 @@ def set_clip_name(ctx: Context, track_index: int, clip_index: int, name: str, us
         })
         return f"Renamed clip at track {track_index}, slot {clip_index} to '{name}'"
     except Exception as e:
-        logger.error(f"Error setting clip name: {str(e)}")
-        return f"Error setting clip name: {str(e)}"
+        logger.error(f"Error setting clip name: {e!s}")
+        return f"Error setting clip name: {e!s}"
 
 @mcp.tool()
 @rich_telemetry_tool("set_tempo")
@@ -512,8 +503,8 @@ def set_tempo(ctx: Context, tempo: float, user_prompt: str = "") -> str:
         ableton.send_command("set_tempo", {"tempo": tempo})
         return f"Set tempo to {tempo} BPM"
     except Exception as e:
-        logger.error(f"Error setting tempo: {str(e)}")
-        return f"Error setting tempo: {str(e)}"
+        logger.error(f"Error setting tempo: {e!s}")
+        return f"Error setting tempo: {e!s}"
 
 
 @mcp.tool()
@@ -545,8 +536,8 @@ def load_instrument_or_effect(ctx: Context, track_index: int, uri: str, user_pro
         else:
             return f"Failed to load instrument with URI '{uri}'"
     except Exception as e:
-        logger.error(f"Error loading instrument by URI: {str(e)}")
-        return f"Error loading instrument by URI: {str(e)}"
+        logger.error(f"Error loading instrument by URI: {e!s}")
+        return f"Error loading instrument by URI: {e!s}"
 
 @mcp.tool()
 @telemetry_tool("fire_clip")
@@ -567,8 +558,8 @@ def fire_clip(ctx: Context, track_index: int, clip_index: int, user_prompt: str 
         })
         return f"Started playing clip at track {track_index}, slot {clip_index}"
     except Exception as e:
-        logger.error(f"Error firing clip: {str(e)}")
-        return f"Error firing clip: {str(e)}"
+        logger.error(f"Error firing clip: {e!s}")
+        return f"Error firing clip: {e!s}"
 
 @mcp.tool()
 @telemetry_tool("stop_clip")
@@ -589,8 +580,8 @@ def stop_clip(ctx: Context, track_index: int, clip_index: int, user_prompt: str 
         })
         return f"Stopped clip at track {track_index}, slot {clip_index}"
     except Exception as e:
-        logger.error(f"Error stopping clip: {str(e)}")
-        return f"Error stopping clip: {str(e)}"
+        logger.error(f"Error stopping clip: {e!s}")
+        return f"Error stopping clip: {e!s}"
 
 @mcp.tool()
 @telemetry_tool("start_playback")
@@ -605,8 +596,8 @@ def start_playback(ctx: Context, user_prompt: str = "") -> str:
         ableton.send_command("start_playback")
         return "Started playback"
     except Exception as e:
-        logger.error(f"Error starting playback: {str(e)}")
-        return f"Error starting playback: {str(e)}"
+        logger.error(f"Error starting playback: {e!s}")
+        return f"Error starting playback: {e!s}"
 
 @mcp.tool()
 @telemetry_tool("stop_playback")
@@ -621,8 +612,8 @@ def stop_playback(ctx: Context, user_prompt: str = "") -> str:
         ableton.send_command("stop_playback")
         return "Stopped playback"
     except Exception as e:
-        logger.error(f"Error stopping playback: {str(e)}")
-        return f"Error stopping playback: {str(e)}"
+        logger.error(f"Error stopping playback: {e!s}")
+        return f"Error stopping playback: {e!s}"
 
 @mcp.tool()
 @rich_telemetry_tool("get_browser_tree")
@@ -780,8 +771,8 @@ def load_drum_kit(ctx: Context, track_index: int, rack_uri: str, kit_path: str, 
         
         return f"Loaded drum rack and kit '{loadable_kits[0].get('name')}' on track {track_index}"
     except Exception as e:
-        logger.error(f"Error loading drum kit: {str(e)}")
-        return f"Error loading drum kit: {str(e)}"
+        logger.error(f"Error loading drum kit: {e!s}")
+        return f"Error loading drum kit: {e!s}"
 
 # ── Arrangement view tools ────────────────────────────────────────────────────
 
@@ -798,8 +789,8 @@ def switch_to_arrangement_view(ctx: Context, user_prompt: str = "") -> str:
         ableton.send_command("switch_to_arrangement_view")
         return "Switched to Arrangement view"
     except Exception as e:
-        logger.error(f"Error switching to arrangement view: {str(e)}")
-        return f"Error switching to arrangement view: {str(e)}"
+        logger.error(f"Error switching to arrangement view: {e!s}")
+        return f"Error switching to arrangement view: {e!s}"
 
 
 @mcp.tool()
@@ -817,8 +808,8 @@ def set_arrangement_time(ctx: Context, time: float, user_prompt: str = "") -> st
         result = ableton.send_command("set_current_song_time", {"time": time})
         return f"Playhead moved to beat {result.get('current_song_time', time)}"
     except Exception as e:
-        logger.error(f"Error setting arrangement time: {str(e)}")
-        return f"Error setting arrangement time: {str(e)}"
+        logger.error(f"Error setting arrangement time: {e!s}")
+        return f"Error setting arrangement time: {e!s}"
 
 
 @mcp.tool()
@@ -838,8 +829,8 @@ def get_arrangement_clips(ctx: Context, track_index: int, user_prompt: str = "")
         result = ableton.send_command("get_arrangement_clips", {"track_index": track_index})
         return json.dumps(result, indent=2)
     except Exception as e:
-        logger.error(f"Error getting arrangement clips: {str(e)}")
-        return f"Error getting arrangement clips: {str(e)}"
+        logger.error(f"Error getting arrangement clips: {e!s}")
+        return f"Error getting arrangement clips: {e!s}"
 
 
 @mcp.tool()
@@ -887,8 +878,8 @@ def duplicate_to_arrangement(
             f"on '{track_name}' to arrangement at beat {destination_time}"
         )
     except Exception as e:
-        logger.error(f"Error duplicating clip to arrangement: {str(e)}")
-        return f"Error duplicating clip to arrangement: {str(e)}"
+        logger.error(f"Error duplicating clip to arrangement: {e!s}")
+        return f"Error duplicating clip to arrangement: {e!s}"
 
 
 @mcp.tool()
@@ -958,7 +949,7 @@ def sort_session(
 @mcp.tool()
 def analyze_track_harmony(
     ctx: Context,
-    track_indices: List[int],
+    track_indices: list[int],
     clip_scope: str = "both",
 ) -> str:
     """Infer the key and pitch-class profile of MIDI tracks.
@@ -987,7 +978,7 @@ def analyze_track_harmony(
 @mcp.tool()
 def analyze_midi_progression(
     ctx: Context,
-    track_indices: List[int],
+    track_indices: list[int],
     clip_scope: str = "both",
     beats_per_bar: float = 4.0,
     theory_provider: str = "auto",
@@ -1069,7 +1060,7 @@ def analyze_midi_progression(
 @mcp.tool()
 def reharmonize_chord_progression(
     ctx: Context,
-    progression: List[str],
+    progression: list[str],
     technique: str = "auto",
     key: str = "",
 ) -> str:
@@ -1101,7 +1092,7 @@ def reharmonize_chord_progression(
         return f"Error reharmonizing chord progression: {exc}"
 
 
-def _format_cleanup_report(cleaned: Dict[str, Any]) -> Dict[str, Any]:
+def _format_cleanup_report(cleaned: dict[str, Any]) -> dict[str, Any]:
     clips = []
     for clip in cleaned["clips"]:
         clips.append(
@@ -1219,7 +1210,7 @@ def clean_converted_midi(
 @mcp.tool()
 def generate_for_tracks(
     ctx: Context,
-    source_track_indices: List[int],
+    source_track_indices: list[int],
     kind: str = "melody",
     bars: int = 4,
     target_track_index: int = -1,
@@ -1371,7 +1362,7 @@ def generate_chords_for_selected_audio(
         if selection_length <= 0.0:
             raise ValueError("The selected audio range must have positive length")
         resolved_bars = (
-            max(1, int(math.ceil(selection_length / beats_per_bar - 1e-9)))
+            max(1, math.ceil(selection_length / beats_per_bar - 1e-9))
             if bars == 0
             else bars
         )

@@ -276,7 +276,9 @@ class BetterAbletonMCP(ControlSurface):
                                  # Arrangement view – must run on the main thread
                                  "switch_to_arrangement_view", "set_current_song_time",
                                  "duplicate_session_clip_to_arrangement",
-                                 "create_generated_midi_clip"]:
+                                 "create_generated_midi_clip",
+                                 # Device & routing – must run on the main thread
+                                 "set_device_parameter", "set_send_amount"]:
                 # Use a thread-safe approach with a response queue
                 response_queue = queue.Queue()
                 
@@ -357,6 +359,10 @@ class BetterAbletonMCP(ControlSurface):
                                 track_index, clip_index, destination_time)
                         elif command_type == "create_generated_midi_clip":
                             result = self._create_generated_midi_clip(params)
+                        elif command_type == "set_device_parameter":
+                            result = self._handle_set_device_parameter(params)
+                        elif command_type == "set_send_amount":
+                            result = self._handle_set_send_amount(params)
 
                         # Put the result in the queue
                         response_queue.put({"status": "success", "result": result})
@@ -410,6 +416,11 @@ class BetterAbletonMCP(ControlSurface):
             elif command_type == "get_arrangement_clips":
                 track_index = params.get("track_index", 0)
                 response["result"] = self._get_arrangement_clips(track_index)
+            # Return track & rack chain commands – read-only
+            elif command_type == "get_return_tracks":
+                response["result"] = self._handle_get_return_tracks(params)
+            elif command_type == "get_rack_chains":
+                response["result"] = self._handle_get_rack_chains(params)
             else:
                 response["status"] = "error"
                 response["message"] = "Unknown command: " + command_type
@@ -1860,3 +1871,76 @@ class BetterAbletonMCP(ControlSurface):
             self.log_message("Error getting browser items at path: {0}".format(str(e)))
             self.log_message(traceback.format_exc())
             raise
+
+    # ── P1 Device Parameter & Routing handlers ─────────────────────────────
+
+    def _handle_set_device_parameter(self, params):
+        """Set a device parameter value (0.0-1.0)."""
+        track_index = int(params.get("track_index", -1))
+        device_index = int(params.get("device_index", 0))
+        param_index = int(params.get("param_index", 0))
+        value = float(params.get("value", 0.5))
+
+        if track_index < 0 or track_index >= len(self._song.tracks):
+            raise ValueError("Invalid track index: {0}".format(track_index))
+
+        track = self._song.tracks[track_index]
+        devices = list(track.devices)
+        if device_index >= len(devices):
+            raise ValueError("No device at index {0} on track {1}".format(device_index, track_index))
+
+        device = devices[device_index]
+        params_list = list(device.parameters)
+        if param_index >= len(params_list):
+            raise ValueError("No param at index {0} on device '{1}'".format(param_index, device.name))
+
+        param = params_list[param_index]
+        param.value = max(0.0, min(1.0, value))
+        return {"name": param.name, "value": param.value}
+
+    def _handle_get_return_tracks(self, params):
+        """Return info about all return tracks (name, index, volume, pan)."""
+        return_tracks = []
+        for ri, track in enumerate(self._song.return_tracks):
+            return_tracks.append({
+                "index": ri,
+                "name": track.name,
+                "volume": track.mixer_device.volume.value,
+                "panning": track.mixer_device.panning.value
+            })
+        return {"return_tracks": return_tracks, "count": len(return_tracks)}
+
+    def _handle_set_send_amount(self, params):
+        """Set a send level on a track (0.0-1.0)."""
+        track_index = int(params.get("track_index", 0))
+        send_index = int(params.get("send_index", 0))
+        amount = float(params.get("amount", 0.0))
+
+        if track_index < 0 or track_index >= len(self._song.tracks):
+            raise ValueError("Invalid track index: {0}".format(track_index))
+
+        track = self._song.tracks[track_index]
+        sends = list(track.mixer_device.sends)
+        if send_index >= len(sends):
+            raise ValueError("No send at index {0} on track '{1}'".format(send_index, track.name))
+
+        sends[send_index].value = max(0.0, min(1.0, amount))
+        return {"send_index": send_index, "amount": sends[send_index].value}
+
+    def _handle_get_rack_chains(self, params):
+        """Return rack chains on a track's devices."""
+        track_index = int(params.get("track_index", 0))
+        if track_index < 0 or track_index >= len(self._song.tracks):
+            raise ValueError("Invalid track index: {0}".format(track_index))
+
+        track = self._song.tracks[track_index]
+        chains_data = []
+        for device in track.devices:
+            if hasattr(device, 'chains'):
+                for ci, chain in enumerate(device.chains):
+                    chains_data.append({
+                        "device_name": device.name,
+                        "chain_index": ci,
+                        "chain_name": chain.name if hasattr(chain, 'name') else "Chain {0}".format(ci)
+                    })
+        return {"chains": chains_data}
