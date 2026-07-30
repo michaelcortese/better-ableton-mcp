@@ -1,9 +1,12 @@
 from better_ableton_mcp.audio_analysis import AudioHarmonicAnalysis, PitchClassObservation
 from better_ableton_mcp.harmony import (
+    _compute_voice_leading_quality,
     detect_midi_chord_progression,
     generate_accompaniment,
     generate_vocal_chords,
     infer_key,
+    infer_key_by_bar,
+    key_symbol,
     replace_generated_voicings,
 )
 
@@ -146,3 +149,135 @@ def test_replaces_local_triads_with_provider_midi_voicings():
     second_chord = [note for note in replaced["notes"] if note["start_time"] == 4.0]
     assert {note["duration"] for note in second_chord} == {2.0}
     assert {note["pitch"] for note in second_chord} == {50, 57, 60, 65}
+
+
+def test_prefers_major_over_dorian_when_tied():
+    """Mode-priority tie-breaking: C major beats D dorian when pitch classes tie.
+
+    D dorian and C major share all pitch classes, so the score is equal.
+    Mode priority (major first in SCALES) breaks the tie.
+    """
+    # C major scale notes — also diatonic to D dorian
+    notes = [
+        {"pitch": pitch, "duration": 2, "start_time": 0}
+        for pitch in (60, 62, 64, 65, 67, 69, 71)  # C D E F G A B
+    ]
+    result = infer_key(context(notes))
+    assert result["mode"] == "major"
+    assert result["name"] == "C major"
+
+
+def test_infers_phrygian_from_phrygian_material():
+    """E phrygian detected when E is the clear tonic.
+
+    E phrygian and A natural minor share identical pitch classes
+    (both are modes of C major). The tonic bonus breaks the tie:
+    heavily weighting E makes E phrygian win over A minor.
+    """
+    notes = [
+        {"pitch": 64, "duration": 6.0, "start_time": 0},   # E — heavy tonic
+        {"pitch": 65, "duration": 1.0, "start_time": 0},   # F
+        {"pitch": 69, "duration": 1.0, "start_time": 0},   # A
+        {"pitch": 71, "duration": 1.0, "start_time": 0},   # B
+    ]
+    result = infer_key(context(notes))
+    assert result["root"] == 4  # E
+    assert result["mode"] == "phrygian"
+    assert result["name"] == "E phrygian"
+
+
+def test_key_symbol_shows_modes():
+    assert key_symbol({"root": 0, "mode": "major"}) == "C"
+    assert key_symbol({"root": 0, "mode": "minor"}) == "Cm"
+    assert key_symbol({"root": 2, "mode": "dorian"}) == "D dorian"
+    assert key_symbol({"root": 4, "mode": "phrygian"}) == "E phrygian"
+
+
+def test_infer_key_by_bar_returns_per_bar_keys():
+    midi_context = {
+        "tracks": [
+            {
+                "clips": [
+                    {
+                        "notes": [
+                            {"pitch": 60, "start_time": 0.0, "duration": 2.0},   # C
+                            {"pitch": 64, "start_time": 0.0, "duration": 2.0},   # E
+                            {"pitch": 57, "start_time": 4.0, "duration": 2.0},   # A
+                            {"pitch": 61, "start_time": 4.0, "duration": 2.0},   # C#
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    results = infer_key_by_bar(midi_context, beats_per_bar=4.0)
+    assert len(results) == 2
+    bar0_key, bar1_key = results[0][1], results[1][1]
+    assert bar0_key["root"] == 0  # C major
+    assert bar1_key["root"] == 9  # A major
+    assert results[0][0] == 0.0
+    assert results[1][0] == 4.0
+
+
+def test_infer_key_by_bar_empty_returns_empty():
+    assert infer_key_by_bar({"tracks": [{"clips": [{"notes": []}]}]}) == []
+
+
+def test_detects_extended_chord_types():
+    midi_context = {
+        "tracks": [
+            {
+                "index": 1,
+                "name": "Keys",
+                "clips": [
+                    {
+                        "view": "arrangement",
+                        "index": 0,
+                        "name": "Test",
+                        "length": 4.0,
+                        "notes": [
+                            {"pitch": pitch, "start_time": 0.0, "duration": 4.0}
+                            for pitch in (62, 65, 69, 72)  # Dm7
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    progression = detect_midi_chord_progression(midi_context)
+    assert progression[0]["symbol"] == "Dm7"
+
+
+def test_voice_leading_quality_in_output():
+    source = AudioHarmonicAnalysis(
+        track_index=2,
+        track_name="Vocal",
+        clip_index=0,
+        clip_name="Phrase",
+        selection_length_beats=8.0,
+        observations=(
+            PitchClassObservation(0.0, 4.0, 0, 0.9),
+            PitchClassObservation(4.0, 4.0, 7, 0.9),
+        ),
+        pitch_class_weights=(4.0, 0, 0, 0, 0, 0, 0, 4.0, 0, 0, 0, 0),
+        mean_confidence=0.9,
+    )
+    result = generate_vocal_chords(source, 2, seed=0)
+    assert "voice_leading_quality" in result
+    vq = result["voice_leading_quality"]
+    assert vq["transitions"] == 1
+    assert vq["voice_count"] == 3
+    assert isinstance(vq["total_movement"], int)
+    assert isinstance(vq["mean_step"], float)
+    assert vq["mean_step"] > 0  # movement happened between chords
+    assert isinstance(vq["smooth"], bool)
+
+
+def test_voice_leading_quality_single_chord():
+    vq = _compute_voice_leading_quality([[60, 64, 67]])
+    assert vq["total_movement"] == 0
+    assert vq["max_step"] == 0
+    assert vq["mean_step"] == 0.0
+    assert vq["smooth"] is True
+    assert vq["voice_count"] == 3
+    assert vq["transitions"] == 0
