@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "Better Ableton MCP contributors"}]
-dependencies = ["mcp[cli]>=1.3.0"]
+dependencies = ["mcp[cli]>=1.3.0,<2.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/michaelcortese/better-ableton-mcp"
