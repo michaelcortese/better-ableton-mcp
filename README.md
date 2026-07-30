@@ -1,165 +1,81 @@
 # Better Ableton MCP
 
-[Documentation](https://michaelcortese.github.io/better-ableton-mcp/) · [Example conversations](https://michaelcortese.github.io/better-ableton-mcp/examples/) · [Complete tool index](https://michaelcortese.github.io/better-ableton-mcp/tool-index/)
+> **Chat with Ableton Live.** Ask your AI assistant to tidy your set, write parts that fit the music, or clean up messy MIDI conversions — all through natural language.
 
-A custom Ableton Live MCP focused on keeping sets tidy and creating MIDI that
-fits material already in the set. It combines the practical socket-based Live
-control of [ahujasid/ableton-mcp](https://github.com/ahujasid/ableton-mcp) with
-the composition direction of
-[FabianTinkl/AbletonMCP](https://github.com/FabianTinkl/AbletonMCP), then adds an
-organization layer designed for repeatable daily use.
+[Documentation](https://michaelcortese.github.io/better-ableton-mcp/) · [Quickstarts](https://michaelcortese.github.io/better-ableton-mcp/examples/) · [Tool reference](https://michaelcortese.github.io/better-ableton-mcp/tool-index/)
 
-## What works
+---
 
-- The upstream control surface: session/track inspection, MIDI/audio track and
-  clip creation, note insertion, transport, browser loading, and Session-to-
-  Arrangement duplication.
-- `preview_session_sort`: classify the entire set without making changes.
-- `sort_session`: one call to rename and recolor tracks, normalize generic clip
-  names, and match clip colors to their tracks. The operation is grouped into a
-  single Ableton Undo step and is safe to run repeatedly.
-- `analyze_track_harmony`: infer key/mode and pitch-class weight from any list
-  of MIDI tracks, using Session clips, Arrangement clips, or both. Tracks with
-  Arrangement MIDI only are supported; Session clips are not required.
-- `analyze_midi_progression`: detect one chord per non-empty MIDI bar locally,
-  with optional chord-theory enrichment from the THIRI REST API.
-- `reharmonize_chord_progression`: ask THIRI for alternate chord-symbol
-  progressions using a selected reharmonization technique.
-- `generate_for_tracks`: create a melody or chord clip whose scale and pitch
-  choices come from the specified tracks. Supplying an Ableton Group Track
-  automatically includes its descendants. Seeds make melody variants repeatable.
-- `generate_chords_for_selected_audio`: analyze a warped, monophonic vocal or
-  other audio phrase directly from its source audio—without converting it to
-  MIDI—and create a meter-aware MIDI chord progression aligned to it. By
-  default it analyzes the whole selected Arrangement clip; an Arrangement Loop
-  can instead mark a shorter phrase.
-- `preview_converted_midi_cleanup`: inspect noise from Ableton's Convert Melody
-  or Harmony to MIDI without changing the clip.
-- `clean_converted_midi`: conservatively remove conversion artifacts across
-  Session and Arrangement clips in one Ableton Undo step.
-- No analytics or usage telemetry.
+## ⚡ Quickstart
 
-Track reordering is intentionally not automated because Ableton's documented
-Live Object Model does not expose moving or grouping existing tracks.
+**What can you say to it?**
 
-## Install
+| I want to… | Just ask |
+|---|---|
+| See what's in my set | *"Inspect this Ableton set."* |
+| Clean up messy tracks | *"Sort this set: rename and recolor everything."* |
+| Write a melody that fits | *"Create an 8-bar melody for tracks 2 and 3, seed 17."* |
+| Write chords under a vocal | *"Make chords that go with the selected vocal clip."* |
+| Fix noisy MIDI conversions | *"Clean the converted melody on track 7 at strength 0.5."* |
+| Find the key of a section | *"Analyze the harmony in tracks 2 through 6."* |
+| Reharmonize a progression | *"Reharmonize C, Am, F, G using modal interchange."* |
+| Load an instrument | *"Browse drums and load a 909 kit onto track 0."* |
+| Build an arrangement | *"Copy session clip 1 from track 5 to arrangement beat 32."* |
 
-Requires Ableton Live 11 or 12 and Python 3.10+.
+## 🔧 Install (2 minutes)
 
-1. Copy the `BetterAbletonMCP_Remote_Script` folder into your User Library's
-   `Remote Scripts` folder. On Windows this is commonly:
+```bash
+# 1. Copy the Remote Script into Ableton
+#    BetterAbletonMCP_Remote_Script/  →  your User Library/Remote Scripts/
 
-   ```text
-   %USERPROFILE%\Documents\Ableton\User Library\Remote Scripts\
-   ```
+# 2. Restart Live, select it as a Control Surface (Input/Output: None)
 
-2. Restart Live, then choose **BetterAbletonMCP_Remote_Script** under
-   Preferences → Link, Tempo & MIDI → Control Surface. Leave Input and Output
-   as `None`.
+# 3. Install the server
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
 
-3. From this repository, install the server:
-
-   ```powershell
-   py -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -e .
-   ```
-
-   To generate chords from selected audio, install the optional local audio
-   analysis dependencies instead:
-
-   ```powershell
-   pip install -e ".[audio]"
-   ```
-
-   Optional hosted theory and voicing features use the official THIRI REST API
-   at `https://chords.thiri.ai`. Create and rotate credentials through
-   [THIRI Innovate](https://build.thiri.ai/innovate/). Use `.env.example` as a
-   reference and set `THIRI_API_KEY` in the environment used to launch the MCP
-   server; `.env` is not loaded automatically. Never commit the key. Rotate any
-   key pasted into chat before use.
-
-4. Add the server to an MCP client. Use absolute paths:
-
-   ```json
-   {
-     "mcpServers": {
-       "better-ableton": {
-         "command": "C:\\absolute\\path\\to\\.venv\\Scripts\\python.exe",
-         "args": ["-m", "better_ableton_mcp.server"],
-         "cwd": "C:\\absolute\\path\\to\\better-ableton-mcp"
-       }
-     }
-   }
-   ```
-
-The Remote Script listens on TCP port `9877` by default. Override the client
-side with `ABLETON_HOST` and `ABLETON_PORT` environment variables.
-
-## Example requests
-
-```text
-Preview how you would organize this Ableton set.
-Sort this set: normalize the names and colors of tracks and clips.
-Analyze the harmony in tracks 2, 3, and 6.
-Detect the chord progression in MIDI track 2, one chord per four-beat bar.
-Reharmonize C, Am, F, G using modal interchange.
-Create an 8-bar melody that goes with tracks 2 and 3; use seed 17.
-Create a 4-bar chord clip for the MIDI material in tracks 1, 4, and 5.
-Make a chord progression that goes with the selected vocal clip.
-Preview cleanup of the converted melody on track 7 at strength 0.5.
-Clean the converted harmony on track 4, preserving chords.
+# 4. Add to your MCP client
 ```
 
-Track and clip indices are zero-based at the protocol level. Ask for session
-information first when the intended tracks are ambiguous.
-
-For the selected-vocal request, click a warped Arrangement audio clip so it is
-shown in Clip View. The audio must be monophonic, use any Warp mode except
-Re-Pitch, and be readable from the machine running the MCP server. Audio
-decoding, pitch detection, and chord selection stay local, and no intermediate
-MIDI transcription is created. With the default `theory_provider="auto"`, a
-configured THIRI key is used only to voice the locally chosen chord symbols;
-raw audio, track names, and clip names are never sent. Without a key, the tool
-uses local triads. The defaults (`selection_mode="clip"`, `bars=0`) analyze the
-whole clip, create a new MIDI track, and put an exact-duration MIDI chord clip
-at the audio clip's start; no instrument is loaded. To analyze only a phrase,
-set and enable Live's Arrangement Loop with **Cmd-L**/**Ctrl-L** and use
-`selection_mode="loop"`. Analysis is limited to 300 seconds of source audio per
-request.
-
-## Organization conventions
-
-The default palette uses seven stable categories: drums (`10 DRM`), bass
-(`20 BAS`), music (`30 MUS`), vocals (`40 VOX`), effects (`50 FX`), references
-(`60 REF`), and utility tracks (`70 AUX`). Classification considers the track
-name, parent group name, track type, and device names. Edit `CATEGORIES` and
-`KEYWORDS` in `src/better_ableton_mcp/organization.py` to match your template.
-
-## Development
-
-```powershell
-pip install -e ".[dev,audio]"
-pytest
-ruff check src tests
+```json
+{
+  "mcpServers": {
+    "better-ableton": {
+      "command": "/absolute/path/to/.venv/bin/python",
+      "args": ["-m", "better_ableton_mcp.server"],
+      "cwd": "/absolute/path/to/better-ableton-mcp"
+    }
+  }
+}
 ```
 
-The harmony and organization engines are pure Python and can be tested without
-Ableton. Live integration requires Live to be running with the Remote Script
-enabled.
+**Optional:** `pip install -e ".[audio]"` to generate chords from vocal clips.  
+**Optional:** Set `THIRI_API_KEY` for hosted chord theory and voicings.
 
-### Converted MIDI cleanup
+## 🎯 What it does
 
-The cleaner targets common audio-to-MIDI artifacts rather than simply deleting
-everything outside a scale. It detects very short isolated blips, weak and rare
-pitches, implausible register outliers, overlapping same-pitch fragments, and
-extra simultaneous pitches in melody conversions. Harmony mode preserves
-polyphony. `auto` chooses between melody and harmony behavior from onset density.
+Better Ableton MCP is a local MCP server + Ableton Remote Script that lets your AI assistant control Live directly. It combines:
 
-Use `preview_converted_midi_cleanup` first and begin around the default strength
-of `0.55`. A lower strength is more conservative. Applied cleanup is grouped into
-one Ableton Undo step, so the original result can be restored immediately.
+- **Live control** — inspect tracks, create clips, load devices, control transport, build arrangements
+- **Organization** — deterministic track/clip naming and coloring, safe to run repeatedly
+- **Music creation** — write melodies and chords that fit existing material; generate chord progressions from vocal audio
+- **MIDI cleanup** — remove artifacts from Ableton's audio-to-MIDI conversion
 
-## License
+No analytics. No telemetry. All music analysis happens locally unless you opt into optional THIRI hosted features.
+
+## 📖 Where to go next
+
+- [**Getting Started**](https://michaelcortese.github.io/better-ableton-mcp/getting-started/) — full install + troubleshooting
+- [**Example Conversations**](https://michaelcortese.github.io/better-ableton-mcp/examples/) — copy-paste recipes for common tasks
+- [**Tool Index**](https://michaelcortese.github.io/better-ableton-mcp/tool-index/) — every tool at a glance
+- [**API Reference**](https://michaelcortese.github.io/better-ableton-mcp/api-reference/) — detailed parameters and responses
+
+## 🛠 Requirements
+
+- Ableton Live 11 or 12
+- Python 3.10+
+- An MCP client (Claude Desktop, Hermes, Continue, etc.)
+
+## 📄 License
 
 MIT. See `LICENSE` and `NOTICE.md`.

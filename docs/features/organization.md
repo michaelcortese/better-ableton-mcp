@@ -1,8 +1,28 @@
 # Session organization
 
-The organizer gives an Ableton Live Set a consistent visual vocabulary in one pass. It classifies every regular track, can add stable category prefixes to track names, applies category colors, and can normalize clip names and colors. The plan is deterministic, so you can preview it before making changes and safely run it again later.
+The organizer gives your set a consistent visual vocabulary: category prefixes, colors, and normalized clip names. It's deterministic and previewable — so you can see the plan before applying it, and safely re-run it later.
 
-> **What “sort” means here:** the organizer does **not** move or reorder tracks. The numeric prefixes make categories easy to scan and provide a convention that can be sorted manually, but track positions remain unchanged.
+> **"Sort" means label and color — not reorder.** The organizer never moves tracks. Numeric prefixes make categories easy to scan; track positions stay put.
+
+---
+
+## :material-rocket-launch: Quickstart
+
+```text
+# Preview first
+"Preview a complete organization pass. Show every proposed change."
+
+# Apply
+"That looks good. Apply the organization pass."
+
+# Light touch
+"Recolor tracks by category and normalize clip names. Keep existing names."
+
+# One-liner
+"Sort this set: rename tracks, recolor, normalize clips."
+```
+
+For a full walkthrough, see the [example conversations](../examples.md#material-palette-swatch-tidy-a-set).
 
 ## Tools at a glance
 
