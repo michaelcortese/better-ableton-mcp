@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import random
 from collections import Counter
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from .audio_analysis import AudioHarmonicAnalysis
 
@@ -187,7 +188,7 @@ def detect_midi_chord_progression(
                 for note in notes
             )
             clip_length = max(float(clip.get("length", 0.0)), max_note_end)
-            bar_count = max(1, int(math.ceil(clip_length / beats_per_bar - 1e-9)))
+            bar_count = max(1, math.ceil(clip_length / beats_per_bar - 1e-9))
             for bar in range(bar_count):
                 start = bar * beats_per_bar
                 end = min(clip_length, start + beats_per_bar)
@@ -239,7 +240,7 @@ def infer_key_by_bar(
         float(note.get("start_time", 0.0)) + max(0.0, float(note.get("duration", 0.0)))
         for note in notes
     )
-    bar_count = max(1, int(math.ceil(max_note_end / beats_per_bar - 1e-9)))
+    bar_count = max(1, math.ceil(max_note_end / beats_per_bar - 1e-9))
 
     results: list[tuple[float, dict[str, Any]]] = []
     for bar in range(bar_count):
@@ -341,6 +342,7 @@ def _compute_voice_leading_quality(
             "mean_step": 0.0,
             "smooth": True,
             "voice_count": len(voicings[0]) if voicings else 0,
+            "transitions": 0,
         }
 
     voice_count = len(voicings[0])
@@ -350,8 +352,7 @@ def _compute_voice_leading_quality(
     for i in range(1, len(voicings)):
         movement = sum(abs(a - b) for a, b in zip(voicings[i], voicings[i - 1]))
         total_movement += movement
-        if movement > max_step:
-            max_step = movement
+        max_step = max(max_step, movement)
     mean_step = total_movement / transitions
 
     return {
